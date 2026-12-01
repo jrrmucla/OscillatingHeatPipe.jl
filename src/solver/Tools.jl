@@ -364,18 +364,7 @@ function getCa(μ,σ,velocity)
     Ca = abs.(μ.*velocity./σ)
 end
 
-"""
-    f_churchill(Re,ϵ)
 
-Return the Darcy friction factor, based on the Churchill correlation.
-"""
-function f_churchill(Re,eps_rel=0.001)
-    Θ1 = (-2.457*log((7/Re)^(0.9)  +  0.27 * eps_rel))^16
-    Θ2 = (37530/Re)^16
-    f=8*((8/Re)^12+(1/(Θ1+Θ2)^1.5))^(1/12)
-    
-    f
-end
 
 """
     Catoδ(d,Ca[;adjust_factor=1,δmin=2e-6,δmax=1e-4])

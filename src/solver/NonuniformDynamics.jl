@@ -44,6 +44,8 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
     # Film Deposition
     Ac_left_interface::Vector{Float64} = Ac(sys.tube, liquid_ξ_left)
     Ac_right_interface::Vector{Float64} = Ac(sys.tube, liquid_ξ_right)
+    Pc_left_interface::Vector{Float64} = Pc(sys.tube, liquid_ξ_left)
+    Pc_right_interface::Vector{Float64} = Pc(sys.tube, liquid_ξ_right)
     old_velocity_left_interface = Q_B ./ Ac_left_interface
     old_velocity_right_interface = Q_B ./ Ac_right_interface
     characteristic_velocity_film_deposition = (old_velocity_left_interface .+ old_velocity_right_interface) ./ 2.0
@@ -63,8 +65,152 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
 
     # Conservation of Momentum
     ##
-    ##
+    # https://www.jlhub.com/julia/manual/en/function/circshift
+    P_left_interface::Vector{Float64} = @view(P) # [Pa]
+    P_right_interface::Vector{Float64} = circshift(P, 1) # [Pa]
+    F_fluid_surfaces = (Ac_left_interface * P_left_interface) - (Ac_right_interface * P_right_interface) # N
+
     ##
 
     return du
+end
+
+"""
+    Returns 
+        knots_by_slugs::
+            Vector{Vector{}} the length of the outer vector is `num_liquid_slugs`, length of the inner vector is ...
+"""
+function _which_geometry_knots_are_in_each_slug(liquid_ξ_left::Vector{Float64}, liquid_ξ_right::Vector{Float64},tube::VariableTube)
+    n_liquid_slugs::Int = length(liquid_ξ_left)
+    n_knots_by_slug_idx::Vector{Int64} = zeros(Int64, n_liquid_slugs)
+    lookup_knot_ξ_by_slug_index::Dict{int,Vector{Float64}} = Dict(i => [] for i = 1:n_liquid_slugs)
+    j = 1;
+    for knot_ξ in ξ_geometric_knots
+        if ifamong(knot_ξ, (liquid_ξ_left[j], liquid_ξ_right[j]))
+            n_knots_by_slug_idx[j] += 1
+            append!(lookup_knot_ξ_by_slug_index[j], knot_ξ)
+        else
+            j += 1;
+        end
+    end
+    return n_knots_by_slug_idx, lookup_knot_ξ_by_slug_index
+end
+
+function _calculate_solid_surface_forces(u::Array{Float64,1}, sys::VariablePhpSystem, 
+    liquid_ξ_left::Vector{Float64}, liquid_ξ_right::Vector{Float64}, 
+    Af_left_interface::Vector{Float64}, Af_right_interface::Vector{Float64},
+    Pc_left_interface::Vector{Float64}, Pc_right_interface::Vector{Float64},
+    liquid_lengths::Vector{Float64})
+    # assemble list of geometric knots in each liquid slug
+    n_knots_by_slug_idx, lookup_knot_ξ_by_slug_index = _which_geometry_knots_are_in_each_slug(liquid_ξ_left, liquid_ξ_right, sys.tube)
+    
+    is_this_slug_exposed_to_nonuniform_geometry .= 
+        (Ac_left_interface .!= Ac_right_interface) || (n_knots_by_slug_idx .> 0)
+
+    τ_wall = τ_churchill()
+
+    # uniform calculations
+    F_solid_surfaces = Pc_left_interface .* liquid_lengths .* τ_wall
+
+    # overwrite the non-uniform slugs
+    _overwrite_solid_surface_forces_of_nonuniform_slugs!(F_solid_surfaces, is_this_slug_exposed_to_nonuniform_geometry, lookup_knot_ξ_by_slug_index)
+
+    return F_solid_surfaces
+end
+
+"""
+    Assumptions:
+    - Duct is rectangular in shape.
+    - It has constant depth but varying width.
+    - Area changes are piecewise-linear, given by the knots in VariableTube object.
+"""
+function _overwrite_solid_surface_forces_of_nonuniform_slugs!(sys::VariablePhpSystem,
+    F_solid_surfaces, is_this_slug_exposed_to_nonuniform_geometry, lookup_knot_ξ_by_slug_index, liquid_ξ_left, liquid_ξ_right)
+
+
+
+    for i in eachindex(n_knots_by_slug_idx)
+        if is_this_slug_exposed_to_nonuniform_geometry[i]
+            F_solid_surfaces = 0;
+            piecewise_regions = [liquid_ξ_left[i];lookup_knot_ξ_by_slug_index[i];liquid_ξ_right[i]]
+            for (ξ1,ξ2) in zip(@view piecewise_regions[1:end-1], @view piecewise_regions[2:end])
+                F_solid_surfaces[i] += _nonuniform_force_piecewise_segment(sys)
+            end
+        end
+    end
+
+    return 
+end
+
+"""
+    Applies to a rectangular cross-section with uniform H, variable W
+"""
+function _nonuniform_force_piecewise_segment(tube::VariableTube, sys::VariablePhpSystem, ξ1::Float64, ξ2::Float64)
+    @unpack σ,μₗ,ρₗ,ζ_L,ζ_R,Q_B = sys.liquid
+    ξ_mean = (ξ2+ξ1)/2
+    Re_mean = (ρₗ * Qb * sys.tube.map_ξ_to_Dh(ξ_mean)) / (μₗ * sys.tube.map_ξ_to_Ac(ξ_mean))
+    fourth_of_f̄_ρ_Qb_Qb = 0.25 * f_churchill(Re_mean) * ρ * Qb * abs(Qb)
+
+    A1 = tube.map_ξ_to_Ac(ξ1)
+    A2 = tube.map_ξ_to_Ac(ξ2)
+
+    W1 = A1 / tube.H
+    W2 = A2 / tube.H
+
+    m_w = (W2 - W1) / (ξ2 - ξ1)
+    b_w = W1 - m_w*ξ1
+
+    
+
+    return _constant_surface_shear_force() + _variable_surface_shear_force() + _variable_surface_normal_force()
+end
+
+"""
+In a rectangular channel with uniform height and nonuniform width, 
+this term emerges from integrating friction along the upper and lower surfaces.
+Because we are assuming piecewise linear geometry, it is straightforward to 
+analytically solve the integral (with the simplification of a mean friction factor).
+
+Params:
+    ξ1
+    ξ2
+
+Returns:
+    
+"""
+function _constant_surface_shear_force(ξ1::Float64, ξ2::Float64, fourth_of_f̄_ρ_Qb_Qb::Float64, H::Float64, m_w::Float64, b_w::Float64)
+    if m_w == 0
+        return -fourth_of_f̄_ρ_Qb_Qb * (ξ2 - ξ1) / (H^2 * b_w)
+    else
+        return -fourth_of_f̄_ρ_Qb_Qb * log(W2/W1) / (H^2 * m_w)
+    end
+end
+
+"""
+Assumptions:
+- ξ2, ξ1 are on the same piecewise linear segment of channel width (height is constant)
+- Assumes linear pressure profile
+
+Params:
+- H   :: Float64 - Channel Height
+- m_p :: Float64 - Pressure Slope
+- b_p :: Float64 - Pressure Intercept
+- m_w :: Float64 - Width Slope
+
+Return:
+- F_VSN :: Float64 - force exerted by pressure due to changes in area 
+"""
+function _variable_surface_normal_force(ξ1::Float64, ξ2::Float64, H::Float64, m_p::Float64, b_p::Float64, m_w::Float64)
+    return 2H/(sqrt(1+m_w^2)) * (_variable_surface_normal_antiderivative(ξ2, m_p, b_p, m_w) - _variable_surface_normal_antiderivative(ξ1, m_p, b_p, m_w))
+end
+
+function _variable_surface_normal_antiderivative(ξ::Float64, m_p::Float64, b_p::Float64, m_w::Float64)
+    return (0.5*m_p*m_w)*(ξ^2) + (b_p*m_w)*ξ
+end
+
+"""
+Corresponds to (A4) in my derivation notes
+"""
+function _variable_surface_shear_force(ξ1::Float64, ξ2::Float64, A1::Float64, A2::Float64, fourth_of_f̄_ρ_Qb_Qb::Float64, H::Float64, m_w::Float64)
+    return -H/(sqrt(1+(m_w)^2)) * fourth_of_f̄_ρ_Qb_Qb * (ξ2 - ξ1) / (A1 * A2)
 end

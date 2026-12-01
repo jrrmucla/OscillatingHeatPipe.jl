@@ -112,3 +112,21 @@ function laplacian(u::Vector{Float64})
 
     return (unew)
 end
+
+"""
+    f_churchill(Re,ϵ)
+
+Return the Darcy friction factor, based on the Churchill correlation.
+"""
+function f_churchill(Re::Float64,eps_rel=0.001)
+    Θ1 = (-2.457*log((7/Re)^(0.9)  +  0.27 * eps_rel))^16
+    Θ2 = (37530/Re)^16
+    f=8*((8/Re)^12+(1/(Θ1+Θ2)^1.5))^(1/12)
+    
+    f
+end
+
+function τ_churchill(U::Union{Float64, Vector{Float64}},D::Union{Float64, Vector{Float64}},ρ::Float64,ν::Float64)
+    Re = U .* D ./ ν
+    return -0.125 .* f_churchill.(Re .+ 1e-4) .* ρ .* U .* abs(U)
+end

@@ -195,10 +195,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
     curv_interp = sys.mapping.curv_interp_walltoliquid
     lhs = ρₗ .* liquid_volume
     rhs_press = Ac ./ lhs
-    Re_list = ρₗ .* abs.(liquid_velocity) .* Dh ./ μₗ
-    friction_coefficient = f_churchill.(Re_list .+ 1e-4)
-    dXdt_to_stress = -0.125 .* friction_coefficient .* ρₗ .* liquid_velocity .* abs.(liquid_velocity)
-    rhs_dXdt = Pc .* liquid_length .* dXdt_to_stress ./ lhs
+    rhs_dXdt = Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, ρₗ, μₗ/ρₗ) ./ lhs
     rhs_g = Ac*ρₗ ./ lhs
 
     # parameters for boolean flags
