@@ -1,4 +1,4 @@
-export UniformTube
+export UniformTube, VariableTube, RectangularTube
 
 """
 UniformTube is a struct containing tube geometries
@@ -20,11 +20,16 @@ struct UniformTube
 end
 
 """
-Nonuniform tube and its immutable cached lookups. Constructor function
-copies geometry inputs to builds all interpolants and coordinate maps. 
+    VariableTube(ξknots, diameters, perimeters, areas, g, closedornot, N)
+
+Abstract type for nonuniform tubes with cached geometry and coordinate maps.
+The constructor returns a `GeneralVariableTube` with independently interpolated
+diameters, perimeters, and areas. Geometry inputs are copied.
 Treat the stored knots as read-only; construct a new tube to change its geometry.
 """
-struct VariableTube{A,B,C,D,E}
+abstract type VariableTube end
+
+struct GeneralVariableTube{A,B,C,D,E} <: VariableTube
     ξ_geometric_knots::Array{Float64,1}
     Dh_geometric_knots::Array{Float64,1}
     Pc_geometric_knots::Array{Float64,1}
@@ -42,8 +47,6 @@ end
 # Constructor for VariableTube
 # we don't want to manually set the internal geometric maps,
 # so they are computed automatically given the parameters in this function
-# soon we won't even want users to set all fields 1-by-1, instead give a shape
-# circular/rectangular, and D / W array, H array
 function VariableTube(ξknots, diameters, perimeters, areas, g, closedornot, N)
     ξknots = collect(Float64, ξknots)
     diameters = collect(Float64, diameters)
@@ -55,9 +58,71 @@ function VariableTube(ξknots, diameters, perimeters, areas, g, closedornot, N)
     diameter_map = linear_interpolation(ξknots, diameters)
     perimeter_map = linear_interpolation(ξknots, perimeters)
     area_map = linear_interpolation(ξknots, areas)
-    return VariableTube(ξknots, diameters, perimeters, areas,
+    return GeneralVariableTube(ξknots, diameters, perimeters, areas,
                         collect(Float64, g), Bool(closedornot), Int64(N),
                         diameter_map, perimeter_map, area_map, forward, inverse)
+end
+
+"""
+    RectangularTube(ξknots, H, Wknots, g, closedornot, N)
+
+A `VariableTube` with constant height `H` and piecewise-linear width specified
+by `Wknots` at length coordinates `ξknots` [m]. 
+- Height and widths must be finite and positive
+- Coordinates must start at zero and increase strictly.
+- At every position, `Ac = H*W`, `Pc = 2(H+W)`, and `Dh = 2H*W/(H+W)`.
+- Volume coordinate maps integrate the linear area exactly.
+- This struct is read-only.
+
+```julia
+tube = RectangularTube([0.0, 0.5, 1.0], 1e-3, [2e-3, 4e-3, 2e-3],
+                       [0.0, -9.81], false, 100)
+```
+"""
+struct RectangularTube{W,A,B,C,D,E} <: VariableTube
+    H::Float64
+    W_geometric_knots::Vector{Float64}
+    ξ_geometric_knots::Vector{Float64}
+    Dh_geometric_knots::Vector{Float64}
+    Pc_geometric_knots::Vector{Float64}
+    Ac_geometric_knots::Vector{Float64}
+    g::Vector{Float64}
+    closedornot::Bool
+    N::Int64
+    map_ξ_to_W::W
+    map_ξ_to_Dh::A
+    map_ξ_to_Pc::B
+    map_ξ_to_Ac::C
+    map_ξ_to_ζ::D
+    map_ζ_to_ξ::E
+end
+
+_rectangular_hydraulic_diameter(H, W) = 2 * H * W / (H + W)
+
+function RectangularTube(ξknots, H::Real, Wknots, g, closedornot, N)
+    height = Float64(H)
+    widths = collect(Float64, Wknots)
+    isfinite(height) && height > 0 ||
+        throw(ArgumentError("height must be finite and positive"))
+    all(w -> isfinite(w) && w > 0, widths) ||
+        throw(ArgumentError("width knots must be finite and positive"))
+    geometry = VariableTube(ξknots, 2 .* height .* widths ./ (height .+ widths),
+                            2 .* (height .+ widths), height .* widths,
+                            g, closedornot, N)
+    width_map = linear_interpolation(geometry.ξ_geometric_knots, widths)
+    function diameter_map(ξ::Real)
+        # if we tried to linearly interpolate on Dh, we'd get rough values.
+        # this function uses the width map to get exact values instead 
+        width = width_map(ξ)
+        return _rectangular_hydraulic_diameter(height, width)
+    end
+    diameter_map(ξ::AbstractArray) = diameter_map.(ξ)
+    return RectangularTube(height, widths, geometry.ξ_geometric_knots,
+                           geometry.Dh_geometric_knots, geometry.Pc_geometric_knots,
+                           geometry.Ac_geometric_knots, geometry.g,
+                           geometry.closedornot, geometry.N, width_map, diameter_map,
+                           geometry.map_ξ_to_Pc, geometry.map_ξ_to_Ac,
+                           geometry.map_ξ_to_ζ, geometry.map_ζ_to_ξ)
 end
 
 _tube_volume(tube::UniformTube) = tube.Ac * tube.L
@@ -70,6 +135,9 @@ Dh(tube::UniformTube, ξ::Real) = tube.Dh
 Pc(tube::UniformTube, ξ::Real) = tube.Pc
 Ac(tube::UniformTube, ξ::Real) = tube.Ac
 Dh(tube::VariableTube, ξ::Real) = tube.map_ξ_to_Dh(ξ)
+# Width is piecewise linear; hydraulic diameter is nonlinear in width.
+Dh(tube::RectangularTube, ξ::Real) =
+    _rectangular_hydraulic_diameter(tube.H, tube.map_ξ_to_W(ξ))
 Pc(tube::VariableTube, ξ::Real) = tube.map_ξ_to_Pc(ξ)
 Ac(tube::VariableTube, ξ::Real) = tube.map_ξ_to_Ac(ξ)
 

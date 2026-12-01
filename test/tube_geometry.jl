@@ -52,7 +52,11 @@ end
     placeholder = linear_interpolation([0.0, 2.0], [1.0, 1.0])
     mapping = Mapping(ntuple(_ -> placeholder, 6)...)
     @test fieldcount(Mapping) == 6
-    for tube in (uniform, variable)
+    rectangular = RectangularTube([0.0, 1.0, 2.0], 1.0, [2.0, 4.0, 2.0],
+                                  [0.0, 0.0], false, 10)
+    @test rectangular isa ohp.VariableTube
+    @test variable isa ohp.VariableTube
+    for tube in (uniform, variable, rectangular)
         check_tube_geometry_evaluation(tube)
         positions = [0.0 0.5; 1.0 2.0]
         for lookup in (ohp.Dh, ohp.Pc, ohp.Ac)
@@ -76,4 +80,57 @@ end
     @test ohp.Pc(uniform, 0.5) == 6.0
     @test ohp.Ac(uniform, 0.5) == 3.0
     @test ohp.map_ξ_to_ζ(uniform, 0.5) == 1.5
+end
+
+@testset "Constant-height rectangular tube" begin
+    ohp = OscillatingHeatPipe
+
+    # constructor
+    knots, widths = [0.0, 1.0, 3.0], [2.0, 4.0, 1.0]
+    tube = RectangularTube(knots, 0.5, widths, [0.0, -9.81], true, 20)
+    @test tube.H == 0.5
+    @test tube.W_geometric_knots == widths
+    @test tube.closedornot
+    @test tube.N == 20
+
+    # geometric relationships for rectangular channel
+    positions = [0.0, 0.5, 1.0, 2.0, 3.0]
+    local_widths = [2.0, 3.0, 4.0, 2.5, 1.0]
+    @test ohp.Ac(tube, positions) ≈ 0.5 .* local_widths
+    @test ohp.Pc(tube, positions) ≈ 2 .* (0.5 .+ local_widths)
+    @test ohp.Dh(tube, positions) ≈ 4 .* ohp.Ac(tube, positions) ./ ohp.Pc(tube, positions)
+    @test ohp.Dh(tube, 0.5) ≈ 6 / 7
+
+    # linear interpolation isn't used internally since Dh is nonlinear
+    # but easy enough to calculate exactly
+    linear_diameter = linear_interpolation(tube.ξ_geometric_knots, tube.Dh_geometric_knots)
+    @test !isapprox(ohp.Dh(tube, 0.5), linear_diameter(0.5))
+
+    # geometric maps
+    diameter, perimeter, area = ohp.construct_geometric_interpolations(tube)
+    @test diameter(positions) ≈ ohp.Dh(tube, positions)
+    @test perimeter.(positions) ≈ ohp.Pc(tube, positions)
+    @test area.(positions) ≈ ohp.Ac(tube, positions)
+    @test ohp.map_ξ_to_ζ(tube, 0.5) ≈ 0.625
+    @test ohp._tube_volume(tube) ≈ 4.0
+    @test ohp._tube_length(tube) == 3.0
+    @test ohp.map_ζ_to_ξ(tube, ohp.map_ξ_to_ζ(tube, positions)) ≈ positions # inverses
+
+    # reject negative physical dims
+    fill!(knots, -1.0)
+    fill!(widths, -1.0)
+    @test tube.W_geometric_knots == [2.0, 4.0, 1.0]
+    @test ohp.Ac(tube, 0.5) ≈ 1.5
+    constant = RectangularTube([0.0, 3.0], 0.5, [2.0, 2.0], [], false, 2)
+    @test ohp.Dh(constant, positions) ≈ fill(0.8, length(positions))
+    @test ohp.map_ξ_to_ζ(constant, positions) ≈ positions
+    for height in (0.0, -1.0, Inf, NaN)
+        @test_throws ArgumentError RectangularTube([0.0, 1.0], height, [1.0, 2.0], [], false, 2)
+    end
+    for bad_widths in ([0.0, 1.0], [-1.0, 1.0], [Inf, 1.0], [NaN, 1.0], [1.0])
+        @test_throws ArgumentError RectangularTube([0.0, 1.0], 1.0, bad_widths, [], false, 2)
+    end
+    for bad_knots in ([0.0], [0.0, 0.0], [1.0, 2.0], [0.0, Inf])
+        @test_throws ArgumentError RectangularTube(bad_knots, 1.0, [1.0, 2.0], [], false, 2)
+    end
 end
