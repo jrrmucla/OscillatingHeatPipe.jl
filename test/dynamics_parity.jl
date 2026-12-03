@@ -34,6 +34,10 @@ variable_sys0.liquid.Q_B .= Q0_B
 
         # other tests follow as dynamics model is expanded... i.e.
         # liquid momentum
-        @test uniform_du0[2nL+1:3nL] ≈ variable_du0[2nL:3nL] broken=true # Q̇_bulk
+        @test uniform_du0[2nL+1:3nL] ≈ variable_du0[2nL+1:3nL] # Q̇_bulk
+    end
+
+    @testset "liquidmodel()" begin
+        @test liquidθtovec(liquidmodel(uniform_sys0)) ≈ liquidθtovec(liquidmodel(variable_sys0))
     end
 end

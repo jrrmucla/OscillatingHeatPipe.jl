@@ -96,6 +96,7 @@ Mapping is a struct containing interpolation data
     θ_interp_liquidtowall   temperature interpolation from OHP to wall
     H_interp_liquidtowall   heat transfer coefficient interpolation from OHP to wall
     P_interp_liquidtowall   pressure interpolation from OHP to wall
+    heightg_interp          gravitational potential Φ [J/kg = m2/s2] d(Φ) = g⋅dξ
 """
 mutable struct Mapping
     θ_interp_walltoliquid    :: AbstractInterpolation

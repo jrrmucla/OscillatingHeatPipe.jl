@@ -69,7 +69,7 @@ end
 function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
     Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
     Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-    Af_L, Af_R, rhs_dXdt, rhs_g, heightg, rhs_press, P)
+    Af_L, Af_R, heightg, P, LHS_unsteady_term)
 
     #. initialize vapor velocities for left (smaller ξ) and right (larger ξ) side
     numofvaporbubble = numofliquidslug
@@ -87,7 +87,7 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
     v_liquid_right_interface = v_liquid_bulk .+ (v_liquid_bulk .* Adeposit_right ./(Ac .- Adeposit_right))
 
     # contraction or extension of the liquid slug from velocity mismatch
-    dLdt_liquid = -v_liquid_bulk .* (v_liquid_right_interface .- v_liquid_left_interface) ./ liquid_length
+    contraction_term = ρₗ .* Ac .* v_liquid_bulk .* (v_liquid_right_interface .- v_liquid_left_interface)
 
     # vapor δ
     v_vapor_left_normal[2:end] = @view v_liquid_right_interface[1:end-1]
@@ -119,17 +119,21 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
     du[1                 : numofliquidslug  ] = Ac * v_liquid_left_final
     du[numofliquidslug+1 : 2*numofliquidslug] = Ac * v_liquid_right_final
 
+    @unpack μₗ,ρₗ = sys.liquid
+    solid_surface_forces = Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, μₗ, ρₗ)
+    print("Shear Force (Uniform): ")
+    println(solid_surface_forces)
+    fluid_surface_forces = Ac .* (P .- circshift(P,-1))
+    print("Fluid Forces (Uniform): ")
+    println(fluid_surface_forces)
+    gravity_forces = ρₗ .* Ac .* (heightg[i][1]-heightg[i][end])
+    print("Gravity Forces (Uniform): ")
+    println(gravity_forces)
+
     # dQ/dt
     # obtained by solving ξ-mom
     # [m3/s2]
-    for i = 1:numofliquidslug
-        if i != numofliquidslug
-            du[2*numofliquidslug + i] = Ac * (rhs_dXdt[i] + rhs_g[i]*(heightg[i][1]-heightg[i][end]) + rhs_press[i] * (P[i]-P[i+1]) + dLdt_liquid[i])
-        else
-            # last slug accounts for PBC
-            du[2*numofliquidslug + i] = Ac * (rhs_dXdt[i] + rhs_g[i]*(heightg[i][1]-heightg[i][end]) + rhs_press[i] * (P[i]-P[1]) + dLdt_liquid[i])
-        end
-    end
+    du[2*numofliquidslug+1:3numofliquidslug] = (Ac ./ LHS_unsteady_term) .* (solid_surface_forces .+ fluid_surface_forces .+ gravity_forces .- contraction_term)
 
     # new state vector only changes indices
     du[3*numofliquidslug+1:4*numofliquidslug] = dMdt_latent_start+dMdt_latent_end
@@ -193,10 +197,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
 
     # get differential equation factors
     curv_interp = sys.mapping.curv_interp_walltoliquid
-    lhs = ρₗ .* liquid_volume
-    rhs_press = Ac ./ lhs
-    rhs_dXdt = Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, ρₗ, μₗ/ρₗ) ./ lhs
-    rhs_g = Ac*ρₗ ./ lhs
+    LHS_unsteady_term = ρₗ .* liquid_volume
 
     # parameters for boolean flags
     L0threshold_film = DEFAULT_L0_FILM_FRAC*L_newbubble
@@ -213,7 +214,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
         return _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
             Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
             Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-            Af_L, Af_R, rhs_dXdt, rhs_g, heightg, rhs_press, P)
+            Af_L, Af_R, heightg, P, LHS_unsteady_term)
     end
 end
 

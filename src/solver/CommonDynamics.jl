@@ -45,8 +45,10 @@ end
 
 Model conduction & convection within liquid slugs (equation (9), Yuxuan 2024).
 
-Physical assumptions:
+Code assumptions:
 - Internal temperature points are evenly spaced
+
+Physical assumptions:
 - Convection coefficient is the same constant for all slugs
 """
 function liquidmodel(sys::Union{UniformPhpSystem, VariablePhpSystem})
@@ -126,7 +128,7 @@ function f_churchill(Re::Float64,eps_rel=0.001)
     f
 end
 
-function τ_churchill(U::Union{Float64, Vector{Float64}},D::Union{Float64, Vector{Float64}},ρ::Float64,ν::Float64)
-    Re = U .* D ./ ν
-    return -0.125 .* f_churchill.(Re .+ 1e-4) .* ρ .* U .* abs(U)
+function τ_churchill(U::Union{Float64, Vector{Float64}},D::Union{Float64, Vector{Float64}},μₗ::Float64,ρₗ::Float64)
+    Re = ρₗ .* U .* D ./ μₗ
+    return -0.125 .* f_churchill.(Re .+ 1e-4) .* ρₗ .* U .* abs.(U)
 end

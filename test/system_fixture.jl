@@ -19,8 +19,10 @@ function get_adiabatic_system_fixture(Dh, type; tubeshape="square",
         shape = OscillatingHeatPipe._get_ohp_from_forcing_list(plate).shape
         L = arclength(shape)
         Pc, Ac = OscillatingHeatPipe.Pc_Ac(Dh, tubeshape)
-        tube = OscillatingHeatPipe.VariableTube([0.0, L], [Dh, Dh],
-            [Pc, Pc], [Ac, Ac], g, closedornot, numpts(shape))
+        # the default uniform tube is a Dh x Dh square tube
+        # so this rectangular tube is analogous
+        tube = OscillatingHeatPipe.RectangularTube([0.0, L], Dh,
+            [Dh, Dh], g, closedornot, numpts(shape))
         return initialize_ohpsys(plate, p_fluid, 0.0; tube, kwargs...)
     end
 end
