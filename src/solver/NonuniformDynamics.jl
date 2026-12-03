@@ -78,7 +78,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
 
     F_gravity = zeros(n_liquid_slugs) # TODO soon
 
-    contraction_term = ρₗ .* Q_B .* (Q_left_interface ./ Ac_left_interface .- Q_right_interface ./ Ac_right_interface)
+    contraction_term = ρₗ .* Q_B .* (Q_right_interface ./ Ac_right_interface .- Q_left_interface ./ Ac_left_interface)
 
     println(F_gravity)
     println(F_fluid_surfaces)

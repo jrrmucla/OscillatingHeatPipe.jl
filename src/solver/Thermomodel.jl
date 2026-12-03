@@ -120,13 +120,13 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
     du[numofliquidslug+1 : 2*numofliquidslug] = Ac * v_liquid_right_final
 
     @unpack μₗ,ρₗ = sys.liquid
-    solid_surface_forces = Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, μₗ, ρₗ)
+    solid_surface_forces = sys.tube.Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, μₗ, ρₗ)
     print("Shear Force (Uniform): ")
     println(solid_surface_forces)
     fluid_surface_forces = Ac .* (P .- circshift(P,-1))
     print("Fluid Forces (Uniform): ")
     println(fluid_surface_forces)
-    gravity_forces = ρₗ .* Ac .* (heightg[i][1]-heightg[i][end])
+    gravity_forces = ρₗ .* Ac .* (first.(heightg)-last.(heightg))
     print("Gravity Forces (Uniform): ")
     println(gravity_forces)
 
