@@ -1,4 +1,4 @@
-export dMdtdynamicsmodel,dynamicsmodel_steadyfilm,wallmodel,dynamicsmodel,sys_to_heatflux,sys_to_Harray,integrator_to_heatflux,integrator_to_Harray
+export dMdtdynamicsmodel,dynamicsmodel_steadyfilm,wallmodel,dynamicsmodel,sys_to_heatflux
 
 function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
     Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
@@ -277,7 +277,11 @@ function film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_s
 
     return dLdt_start,dLdt_end,dAdt_start,dAdt_end,v_vapor_start_final,v_vapor_end_final
 end
-    
+
+"""
+Determines which special cases will apply to each vapor region.
+Case #1, 
+"""
 function case_flags(Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshold_pure_vapor,dLdt_start_normal,dLdt_end_normal,v_vapor_left_normal,v_vapor_right_normal)
     # get boolean flags for five cases
     he_evap_start_positive = Bool.(heaviside.(-dLdt_start_normal - v_vapor_left_normal))
@@ -311,88 +315,84 @@ function case_flags(Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshol
     # normal case
     case1_flag_end = Bool.((1 .- case3_flag_end) .* (1 .- case2_flag_end) .* (1 .- case4_flag_end) .* (1 .- case5_flag_end))
 
-    # he_matrix_start = hcat([case1_flag_start';case2_flag_start';case3_flag_start';case4_flag_start';case5_flag_start'])
-    # he_matrix_end   = hcat([case1_flag_end';case2_flag_end';case3_flag_end';case4_flag_end';case5_flag_end'])
-
     he_matrix_start = hcat(case1_flag_start,case2_flag_start,case3_flag_start,case4_flag_start,case5_flag_start)'
     he_matrix_end   = hcat(case1_flag_end,case2_flag_end,case3_flag_end,case4_flag_end,case5_flag_end)'
 
     return he_matrix_start,he_matrix_end
 end
 
+"""
+Assumptions: 
+- Vapor is saturated (Yuxuan 2024)
+- Heat enters the film in two ways: conduction from the channel walls and conduction from the liquid slug
+"""
 function dMdtdynamicsmodel(Xpvapor::Array{Tuple{Float64,Float64},1},sys::UniformPhpSystem)
 
-    dMdt_latent_start=zeros(length(Xpvapor))
-    dMdt_latent_end=zeros(length(Xpvapor))
+    ṁ_left_film_to_vapor=zeros(length(Xpvapor))
+    ṁ_right_film_to_vapor=zeros(length(Xpvapor))
     dMdt_latent_start_positive=zeros(length(Xpvapor))
     dMdt_latent_end_positive=zeros(length(Xpvapor))
 
-    L = sys.tube.L
+    @unpack Ac,Pc,L = sys.tube
+    @unpack Lfilm_start, Lfilm_end, Af_L, Af_R, P, δmin, k = sys.vapor
 
-    peri = sys.tube.Pc
-    Ac = sys.tube.Ac
-    k = sys.vapor.k
-
-    Lfilm_start = sys.vapor.Lfilm_start
-    Lfilm_end = sys.vapor.Lfilm_end
-
-    Af_L = sys.vapor.Af_L
-    Af_R = sys.vapor.Af_R
-    δmin = sys.vapor.δmin
-
-    P = sys.vapor.P
     θarrays = sys.liquid.θarrays
     ξarrays = sys.liquid.ξarrays
 
-    @unpack PtoT,PtoHfg = sys.propconvert
+    @unpack PtoT, PtoHfg = sys.propconvert
     θ = PtoT.(P)
 
     Hfg = PtoHfg.(P)
 
     
-    H_interp = sys.mapping.H_interp_liquidtowall
+    h_interp = sys.mapping.H_interp_liquidtowall
     θ_wall_interp = sys.mapping.θ_interp_walltoliquid
 
     dx_wall = sys.tube.L/sys.tube.N
-
-    # Lvapor = ξ_to_vapor_length(first.(sys.liquid.Xp), last.(sys.liquid.Xp),sys.tube.L,sys.tube.closedornot)
-    # Lvapor_pure = max.(Lvapor - Lfilm_start - Lfilm_end,0.0)
-
-    # axialrhs_total = 0
 
     for i = 1:length(Xpvapor)
 
         Nstart = Int64(max(2 , div(Lfilm_start[i],dx_wall)))
         
-        heatflux_start = quad_trap(H_interp,θ_wall_interp,θ[i],Xpvapor[i][1],mod(Xpvapor[i][1]+Lfilm_start[i],L),L,Nstart)
-        heatflux_start_positive = quad_trap_positive(H_interp,θ_wall_interp,θ[i],Xpvapor[i][1],mod(Xpvapor[i][1]+Lfilm_start[i],L),L,Nstart)
+        # looks like Yuxuan (14)
+        power_wall_to_left_film = quad_trap(h_interp,θ_wall_interp,θ[i],Xpvapor[i][1],mod(Xpvapor[i][1]+Lfilm_start[i],L),L,Pc,Nstart)
+        power_wall_to_left_film_positive = quad_trap_positive(h_interp,θ_wall_interp,θ[i],Xpvapor[i][1],mod(Xpvapor[i][1]+Lfilm_start[i],L),L,Pc,Nstart)
 
         Nend = Int64(max(2 , div(Lfilm_end[i],dx_wall)))
 
-        heatflux_end = quad_trap(H_interp,θ_wall_interp,θ[i],mod(Xpvapor[i][2]-Lfilm_end[i],L),Xpvapor[i][2],L,Nend)
-        heatflux_end_positive = quad_trap_positive(H_interp,θ_wall_interp,θ[i],mod(Xpvapor[i][2]-Lfilm_end[i],L),Xpvapor[i][2],L,Nend)
+        power_wall_to_right_film = quad_trap(h_interp,θ_wall_interp,θ[i],mod(Xpvapor[i][2]-Lfilm_end[i],L),Xpvapor[i][2],L,Pc,Nend)
+        power_wall_to_right_film_positive = quad_trap_positive(h_interp,θ_wall_interp,θ[i],mod(Xpvapor[i][2]-Lfilm_end[i],L),Xpvapor[i][2],L,Pc,Nend)
 
         slope_r = getslope(θarrays[i][2],θarrays[i][1],ξarrays[i][2],ξarrays[i][1])
         slope_l = (i == 1) ? getslope(θarrays[1][end],θarrays[1][end-1],ξarrays[1][end],ξarrays[1][end-1]) : getslope(θarrays[i-1][end],θarrays[i-1][end-1],ξarrays[i-1][end],ξarrays[i-1][end-1])
 
-
+        # looks like Fourier's law in axial direction, but why is Ac being used?
+        # the Af would be right for film/liquid conduction; Ac-Af for vapor/liquid interface (but Ac might be close enough)
         axial_rhs_end = Ac*k*slope_r /Hfg[i]
         axial_rhs_start = Ac*k*(-slope_l) /Hfg[i]
 
-        dMdt_latent_start[i] = heatflux_start*peri/Hfg[i] + axial_rhs_start
-        dMdt_latent_end[i] = heatflux_end*peri/Hfg[i] + axial_rhs_end
-        dMdt_latent_start_positive[i] = heatflux_start_positive*peri/Hfg[i] + maximum([axial_rhs_start,0.0])
-        dMdt_latent_end_positive[i] = heatflux_end_positive*peri/Hfg[i]+ maximum([axial_rhs_end,0.0])
+        # Yuxuan (15) except there is an extra term
+        ṁ_left_film_to_vapor[i] = power_wall_to_left_film/Hfg[i] + axial_rhs_start
+        ṁ_right_film_to_vapor[i] = power_wall_to_right_film/Hfg[i] + axial_rhs_end
+        dMdt_latent_start_positive[i] = power_wall_to_left_film_positive/Hfg[i] + maximum([axial_rhs_start,0.0])
+        dMdt_latent_end_positive[i] = power_wall_to_right_film_positive/Hfg[i]+ maximum([axial_rhs_end,0.0])
 
-        end
+    end
 
-        minimum_film_area = getδarea(sys.tube.Ac, sys.tube.Dh, δmin)
-        dMdt_latent_start = dMdt_latent_start.*heaviside.(Af_L .- minimum_film_area)
-        dMdt_latent_end = dMdt_latent_end.*heaviside.(Af_R .- minimum_film_area)
-        dMdt_latent_start_positive = dMdt_latent_start_positive.*heaviside.(Af_L .- minimum_film_area)
-        dMdt_latent_end_positive = dMdt_latent_end_positive.*heaviside.(Af_R .- minimum_film_area)
+    minimum_film_area = getδarea(sys.tube.Ac, sys.tube.Dh, δmin)
+    ṁ_left_film_to_vapor = ṁ_left_film_to_vapor.*heaviside.(Af_L .- minimum_film_area)
+    ṁ_right_film_to_vapor = ṁ_right_film_to_vapor.*heaviside.(Af_R .- minimum_film_area)
+    dMdt_latent_start_positive = dMdt_latent_start_positive.*heaviside.(Af_L .- minimum_film_area)
+    dMdt_latent_end_positive = dMdt_latent_end_positive.*heaviside.(Af_R .- minimum_film_area)
 
-        return dMdt_latent_start,dMdt_latent_end,dMdt_latent_start_positive,dMdt_latent_end_positive
+    return ṁ_left_film_to_vapor,ṁ_right_film_to_vapor,dMdt_latent_start_positive,dMdt_latent_end_positive
+end
+
+"""
+
+"""
+function integrate_heat_flux_along_film(tube::Union{UniformTube,VariableTube})
+    return 
 end
 
 # q'
@@ -407,54 +407,44 @@ function sys_to_heatflux(p::UniformPhpSystem)
     return -Harray.*dθarray*Pc
 end
 
-function integrator_to_heatflux(inte)
-    sys_to_heatflux(inte.p)
-end
-
-function sys_to_Harray(p::UniformPhpSystem)
-
-    sys = p
-
-    H_interp_liquidtowall = sys.mapping.H_interp_liquidtowall
-
-    xs =  sys.wall.Xarray
-
-    Harray  = map(H_interp_liquidtowall, xs)
-
-    Harray
-end
-
-function quad_trap(H_interp,θ_interp,θvapor_one, a,b,L,N) 
+"""
+Midpoint quadrature of heat flux over length
+- Divides the domain [a,b] into N segments
+- Multiplies by the wetted perimeter Pc [m] to return a heat rate [W]
+"""
+function quad_trap(H_interp::AbstractInterpolation,θ_interp::AbstractInterpolation,
+    θvapor_one::Real, a::Real, b::Real, L::Real, Pc::Real, N::Integer)
     L_film_integral = mod((b-a),L)
-    h = L_film_integral/N
-    mid = mod(a+L_film_integral/2,L)
-    H_interp_mid = H_interp(mid)
+    ΔL = L_film_integral/N
 
-    int = h * ( H_interp_mid*(θ_interp(a)-θvapor_one) + H_interp_mid*(θ_interp(b)-θvapor_one) ) / 2
-    for k=1:N-1
-        xk = mod(mod((b-a),L) * k/N + a,L)
-        int = int + h*H_interp_mid*(θ_interp(xk)-θvapor_one)
+    int = 0
+    h = H_interp(mod(a + L_film_integral/2,L))
+    for i=0:N-1
+        xk = mod(a + ΔL*i + ΔL/2, L)
+        int = int + ΔL*h*(θ_interp(xk)-θvapor_one)
     end
-    return int
+    return Pc*int
 end
 
-function quad_trap_positive(H_interp,θ_interp,θvapor_one, a,b,L,N) 
+"""
+Midpoint quadrature of heat flux over length
+- Only considering positive contributions
+- Divides the domain [a,b] into N segments
+- Multiplies by the wetted perimeter Pc [m] to return a heat rate [W]
+"""
+function quad_trap_positive(H_interp::AbstractInterpolation,θ_interp::AbstractInterpolation,
+    θvapor_one::Real,a::Real,b::Real,L::Real,Pc::Real,N::Integer)
+
     L_film_integral = mod((b-a),L)
-    h = L_film_integral/N
-    mid = mod(a+L_film_integral/2,L)
-    H_interp_mid = H_interp(mid)
+    ΔL = L_film_integral/N
 
-    # int = maximum([h * ( H_interp_mid*(θ_interp(a)-θvapor_one) + H_interp_mid*(θ_interp(b)-θvapor_one) ) / 2, 0.0])
-    int = maximum([h * ( H_interp_mid*(θ_interp(a)-θvapor_one)/ 2), 0.0]) + maximum([h * ( H_interp_mid*(θ_interp(b)-θvapor_one)/ 2), 0.0])
-    for k=1:N-1
-        xk = mod(mod((b-a),L) * k/N + a,L)
-        int = int + maximum([h*H_interp_mid*(θ_interp(xk)-θvapor_one),0.0])
+    int = 0.0
+    h = H_interp(mod(a + L_film_integral/2,L))
+    for i=0:N-1
+        xk = mod(a + ΔL*i + ΔL/2, L)
+        int = int + ΔL*max(h*(θ_interp(xk)-θvapor_one),0.0)
     end
-    return int
-end
-
-function integrator_to_Harray(inte)
-    sys_to_Harray(inte.p)
+    return Pc*int
 end
 
 getslope(y2,y1,x2,x1) = (y2-y1)/(x2-x1)
