@@ -219,6 +219,7 @@ end
 
 """
 Refactoring plan is switch cases to be bubble-wise not film wise, overload a solver, broadcast
+"""
 
 """
     film_dynamics()
