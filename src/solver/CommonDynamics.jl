@@ -129,6 +129,6 @@ function f_churchill(Re::Float64,eps_rel=0.001)
 end
 
 function τ_churchill(U::Union{Float64, Vector{Float64}},D::Union{Float64, Vector{Float64}},μₗ::Float64,ρₗ::Float64)
-    Re = ρₗ .* U .* D ./ μₗ
+    Re = ρₗ .* abs.(U) .* D ./ μₗ
     return -0.125 .* f_churchill.(Re .+ 1e-4) .* ρₗ .* U .* abs.(U)
 end

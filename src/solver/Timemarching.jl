@@ -3,32 +3,33 @@ import ConstrainedSystems: init, solve
 export ODE_innertube,ODE_steadyfilm,timemarching!
 
 """
-    ODE_innertube(u,p,t)
+    ODE_innertube(u,p,t) -> dudt::Vector{Float64}
+
 The ODE function for the tube system, to be used in `ODEProblem`.
-It takes the current state vector `u`, the parameter struct `p` (which is a `UniformPhpSystem`), and the current time `t`.
-It returns the time derivative of the state vector `du`.
+
 `p` is used as the input for the dynamicsmodel and liquidmodel to get the current system state. Needs to be updated
     everytime this function is called. When called by the ODE solver, `p` is not updated automatically when `u` is 
     changed, this can be because of callbacks or substeps of the ODE solver.
 getcurrentsys_nowall! is used to update the system state from `u` and `p`, without updating wall temperature.
+
+See also [`dynamicsmodel`](@ref)
 """
-function ODE_innertube(u,p,t)
+function ODE_innertube(state_vector::Vector{Float64},php_system::UniformPhpSystem,time::Float64)
 
-    sys_init = p
+    sys_init = php_system
 
-    index_dynamics_end = findfirst(x->abs(x+1e10) <= 10^(-1), u)
+    index_dynamics_end = findfirst(x->abs(x+1e10) <= 10^(-1), state_vector)
 
     # These updated don't have wall temperature updated yet so getcurrentsys_nowall! can be used.
-    newsys = getcurrentsys_nowall!(u,sys_init)
+    newsys = getcurrentsys_nowall!(state_vector,sys_init)
 
-    dynamicsdu = dynamicsmodel(u[1:index_dynamics_end-1],newsys)
+    dynamicsdu = dynamicsmodel(state_vector[1:index_dynamics_end-1],newsys)
 
     liquiddu = duliquidθtovec(liquidmodel(newsys))
 
     du = [dynamicsdu;liquiddu]
     
-    return(du)
-
+    return du
 end
 
 """

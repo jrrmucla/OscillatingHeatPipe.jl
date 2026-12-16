@@ -145,7 +145,6 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
     return du
 end
 
-# this is a equation takes the current u and returns du/dt, p was already updated from the current u.
 """
     This equation takes the current state vector (u) and returns du/dt
 """
@@ -218,6 +217,26 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
     end
 end
 
+"""
+Refactoring plan is switch cases to be bubble-wise not film wise, overload a solver, broadcast
+
+"""
+    film_dynamics()
+
+Return dLdt, dAdt, and modified liquid-film interface velocities based on what the films are doing.
+
+There are several cases where these quantities require care. 
+- Case #1 is default, see Yuxuan 2024 
+- Case #2 denotes a seperated film at minimum length that wants to shorten 
+    - dAdt = dLdt = 0, decrease interface velocity to turn liquid into vapor
+    - Why do we have a finite minimum length? Yuxuan says to avoid crashes
+- Case #3 denotes 1) a conjoined film that wants to grow longer OR 2) a conjoined film where both films are condensing
+    - dLdt is constrained by interfaces, dAdt determined by mass conservation, default interface velocity
+- Case #4 denotes a conjoined film, where the opposite film is minimum length and wants to shorten
+    - The opposite side is undergoing a case #5
+- Case #5 denotes a conjoined film at minimum length that wants to shorten
+    - dLdt = 0, dAdt = 0, adjust interface velocity to account for eating of the opposite film
+"""
 function film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_start_positive,dMdt_latent_start_negative,Eratio_plus,Eratio_minus,
     v_vapor_left_normal,dMdt_latent_end_positive,dMdt_latent_end_negative,v_vapor_right_normal,Adeposit_vapor_start,Adeposit_vapor_end,
     Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshold_pure_vapor,v_momentum_vapor_start,v_momentum_vapor_end,Af_L,Af_R)
@@ -234,15 +253,15 @@ function film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_s
     # the dLdt under normal condition, without considering five different cases
     # first get the mass flow rate for the phase change portion of dLdt, 
     # then convert to the unit of dLdt by F, and then add the interface velocity
+    # there are two sources of length change for a fixed film: 1) evaporation / condensation 2) gobbled / deposited
+    # this quantity accounts for them both
     dLdt_start_normal = -(dMdt_latent_start_positive .* Eratio_plus .+ dMdt_latent_start_negative .* Eratio_minus) ./ F_start .- v_vapor_left_normal
     dLdt_end_normal = -(dMdt_latent_end_positive .* Eratio_plus .+ dMdt_latent_end_negative .* Eratio_minus) ./ F_end .+ v_vapor_right_normal
 
     # get boolean flags for five cases
     he_matrix_start,he_matrix_end = case_flags(Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshold_pure_vapor,dLdt_start_normal,dLdt_end_normal,v_vapor_left_normal,v_vapor_right_normal)
 
-    # println(he_matrix_start)
-    # println(he_matrix_end)
-    # for case 2, L is very small and the L and δ are frozen to avoid code crash, so the vapor velocity needs to be slightly differ from bulk velocity
+    # for case 2, L is very small and the L and δ are frozen to avoid code crash, so the vapor velocity needs to be slightly different from bulk velocity
     # to account for the mass flow rate caused by the 'frozen' liquid film (very short but still not zero) 's phase change
     v_vapor_left_case2  = v_momentum_vapor_start .+ ((-dMdt_latent_start) ./ (ρₗ .* Ac))
     v_vapor_right_case2 = v_momentum_vapor_end   .- ((-dMdt_latent_end)   ./ (ρₗ .* Ac))
@@ -251,27 +270,25 @@ function film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_s
     v_vapor_left_case5  = Ac ./ (Ac .- Af_R)   .* v_vapor_left_case2
     v_vapor_right_case5 = Ac ./ (Ac .- Af_L) .* v_vapor_right_case2
 
+    # all options computed
     V_vapor_matrix_start = hcat(v_vapor_left_normal,v_vapor_left_case2,v_vapor_left_normal,v_vapor_left_normal,v_vapor_left_case5)'
     V_vapor_matrix_end   = hcat(v_vapor_right_normal,v_vapor_right_case2,v_vapor_right_normal,v_vapor_right_normal,v_vapor_right_case5)'
-
-    v_vapor_start_final = sum(he_matrix_start .* V_vapor_matrix_start,dims=1)
-    v_vapor_end_final = sum(he_matrix_end .* V_vapor_matrix_end,dims=1)
-
     dLdt_matrix_start = hcat(dLdt_start_normal,0 .* dLdt_start_normal,-v_vapor_left_normal,(v_vapor_right_case5 .- v_vapor_left_normal),0 .* dLdt_start_normal)'
     dLdt_matrix_end   = hcat(dLdt_end_normal,0 .* dLdt_end_normal,v_vapor_right_normal,(v_vapor_right_normal .- v_vapor_left_case5),0 .* dLdt_end_normal)'
 
+    # downselect the correct option
+    v_vapor_start_final = sum(he_matrix_start .* V_vapor_matrix_start,dims=1)
+    v_vapor_end_final = sum(he_matrix_end .* V_vapor_matrix_end,dims=1)    
     dLdt_start = sum(he_matrix_start .* dLdt_matrix_start,dims=1)
     dLdt_end = sum(he_matrix_end .* dLdt_matrix_end,dims=1)
 
+    # area calcs using the actual dLdt
     dAdt_start_normal = (-dMdt_latent_start .- F_start .* dLdt_start' .- ρₗ .* Adeposit_vapor_start  .* v_vapor_left_normal) ./ (C_start .* Lfilm_start)
     dAdt_end_normal = (-dMdt_latent_end     .- F_end   .* dLdt_end'   .+ ρₗ .* Adeposit_vapor_end .* v_vapor_right_normal) ./ (C_end .* Lfilm_end)
-
     dAdt_start_case4 = (-dMdt_latent_start .- F_start .* dLdt_start' .- ρₗ .* Adeposit_vapor_start  .* v_vapor_left_normal .+ ρₗ .* Af_L  .* v_vapor_right_case5) ./ (C_start .* Lfilm_start)
     dAdt_end_case4 = (-dMdt_latent_end     .- F_end   .* dLdt_end'   .+ ρₗ .* Adeposit_vapor_end .* v_vapor_right_normal .- ρₗ .* Af_R  .* v_vapor_left_case5) ./ (C_end .* Lfilm_end)
-
     dAdt_matrix_start = hcat(dAdt_start_normal,0 .* dAdt_start_normal,dAdt_start_normal,dAdt_start_case4,0 .* dAdt_start_normal)'
-    dAdt_matrix_end   = hcat(dAdt_end_normal,0 .* dAdt_end_normal,dAdt_end_normal,dAdt_end_case4,0 .* dLdt_end_normal)'
-
+    dAdt_matrix_end   = hcat(dAdt_end_normal,0 .* dAdt_end_normal,dAdt_end_normal,dAdt_end_case4,0 .* dAdt_end_normal)'
     dAdt_start = sum(he_matrix_start .* dAdt_matrix_start,dims=1)
     dAdt_end = sum(he_matrix_end .* dAdt_matrix_end,dims=1)
 
@@ -279,39 +296,64 @@ function film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_s
 end
 
 """
-Determines which special cases will apply to each vapor region.
-Case #1, 
+    case_flags(Lvaporplug,L_Lfilm,L_Rfilm,L0threshold_film,L0threshold_pure_vapor,
+        dLdt_Lfilm_normal,dLdt_Rfilm_normal,v_vapor_left_normal,v_vapor_right_normal)
+
+Return an array of flags for each of the vapor regions.
+    
+See [`film_dynamics`](@ref) for a description of the cases. 
+    Lfilm = Left Film, Rfilm = Right Film.
 """
-function case_flags(Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshold_pure_vapor,dLdt_start_normal,dLdt_end_normal,v_vapor_left_normal,v_vapor_right_normal)
+function case_flags(Lvaporplug,L_Lfilm,L_Rfilm,L0threshold_film,L0threshold_pure_vapor,dLdt_Lfilm_normal,dLdt_Rfilm_normal,v_vapor_left_normal,v_vapor_right_normal)
     # get boolean flags for five cases
-    he_evap_start_positive = Bool.(heaviside.(-dLdt_start_normal - v_vapor_left_normal))
-    he_evap_end_positive = Bool.(heaviside.(-dLdt_end_normal + v_vapor_right_normal))
-    he_start_short = Bool.(heaviside.(-Lfilm_start .+ L0threshold_film))
-    he_end_short = Bool.(heaviside.(-Lfilm_end .+ L0threshold_film))
-    he_start_positive = Bool.(heaviside.(dLdt_start_normal))
-    he_end_positive = Bool.(heaviside.(dLdt_end_normal))
-    he_meet= Bool.(heaviside.(-Lvaporplug .+ Lfilm_start .+ Lfilm_end .+ L0threshold_pure_vapor))
+    
+    # cancelling the interface portion of dLdt
+    dLdt_Lfilm_from_evaporation = dLdt_Lfilm_normal .+ v_vapor_left_normal
+    is_Lfilm_evaporating = Bool.(heaviside.(-dLdt_Lfilm_from_evaporation))
+    dLdt_Rfilm_from_evaporation = dLdt_Rfilm_normal .- v_vapor_right_normal
+    is_Rfilm_evaporating = Bool.(heaviside.(-dLdt_Rfilm_from_evaporation))
+    
+    # Is the left film shorter than L0threshold_film?
+    is_Lfilm_min_length = Bool.(heaviside.(-L_Lfilm .+ L0threshold_film))
+    
+    # Is the right film shorter than L0threshold_film?
+    is_Rfilm_min_length = Bool.(heaviside.(-L_Rfilm .+ L0threshold_film))
+    
+    # Is the left film getting longer?
+    is_Lfilm_lengthening = Bool.(heaviside.(dLdt_Lfilm_normal))
+    
+    # Is the right film getting longer?
+    is_Rfilm_lengthening = Bool.(heaviside.(dLdt_Rfilm_normal))
+    
+    # Is the space between films smaller than L0threshold_pure_vapor?
+    are_films_conjoined = Bool.(heaviside.(-Lvaporplug .+ L_Lfilm .+ L_Rfilm .+ L0threshold_pure_vapor))
 
+    # complements
+    are_films_seperate = 1 .- are_films_conjoined
+    is_Lfilm_shrinking = 1 .- is_Lfilm_lengthening
+    is_Rfilm_shrinking = 1 .- is_Rfilm_lengthening
 
-    # zero Lfilm and negative dLdt case
-    case2_flag_start = Bool.((1 .- he_meet) .* he_start_short .* (1 .- he_start_positive))
-    # two ends meet and both nonzero case
-    case3_flag_start = Bool.(he_meet .* he_start_short .* he_start_positive .+ he_meet .* (1 .- he_start_short) .* (1 .- he_end_short)) .* (1 .- he_evap_start_positive) .* (1 .- he_evap_end_positive)
+    case2_flag_start = Bool.(are_films_seperate .* is_Lfilm_min_length .* is_Lfilm_shrinking)
+
+    case3_flag_start = Bool.(are_films_conjoined .* is_Lfilm_min_length .* is_Lfilm_lengthening 
+        .+ are_films_conjoined .* (1 .- is_Lfilm_min_length) .* (1 .- is_Rfilm_min_length)) .* (1 .- is_Lfilm_evaporating) .* (1 .- is_Rfilm_evaporating)
+    
     # two ends meet and other side zero case
-    case4_flag_start = Bool.(he_meet .* (1 .- he_start_short) .* he_end_short .* (1 .- he_end_positive))
-    # two ends meet and this side zero case
-    case5_flag_start = Bool.(he_meet .* he_start_short .* (1 .- he_start_positive))
+    case4_flag_start = Bool.(are_films_conjoined .* (1 .- is_Lfilm_min_length) .* is_Rfilm_min_length .* is_Rfilm_shrinking)
+    
+    case5_flag_start = Bool.(are_films_conjoined .* is_Lfilm_min_length .* (1 .- is_Lfilm_lengthening))
+    
     # normal case
     case1_flag_start = Bool.((1 .- case3_flag_start) .* (1 .- case2_flag_start) .* (1 .- case4_flag_start) .* (1 .- case5_flag_start))
 
     # zero Lfilm and negative dLdt case
-    case2_flag_end = Bool.((1 .- he_meet) .* he_end_short .* (1 .- he_end_positive))
+    case2_flag_end = Bool.((1 .- are_films_conjoined) .* is_Rfilm_min_length .* (1 .- is_Rfilm_lengthening))
     # two ends meet and both nonzero case
-    case3_flag_end = Bool.(he_meet .* he_end_short .* he_end_positive .+ he_meet .* (1 .- he_end_short) .* (1 .- he_start_short))  .* (1 .- he_evap_start_positive) .* (1 .- he_evap_end_positive)
+    case3_flag_end = Bool.(are_films_conjoined .* is_Rfilm_min_length .* is_Rfilm_lengthening .+ are_films_conjoined .* (1 .- is_Rfilm_min_length) .* (1 .- is_Lfilm_min_length))  .* (1 .- is_Lfilm_evaporating) .* (1 .- is_Rfilm_evaporating)
     # two ends meet and other side zero case
-    case4_flag_end = Bool.(he_meet .* (1 .- he_end_short) .* he_start_short .* (1 .- he_start_positive))
+    case4_flag_end = Bool.(are_films_conjoined .* (1 .- is_Rfilm_min_length) .* is_Lfilm_min_length .* (1 .- is_Lfilm_lengthening))
     # two ends meet and this side zero case
-    case5_flag_end = Bool.(he_meet .* he_end_short .* (1 .- he_end_positive))            
+    case5_flag_end = Bool.(are_films_conjoined .* is_Rfilm_min_length .* (1 .- is_Rfilm_lengthening))            
     # normal case
     case1_flag_end = Bool.((1 .- case3_flag_end) .* (1 .- case2_flag_end) .* (1 .- case4_flag_end) .* (1 .- case5_flag_end))
 
