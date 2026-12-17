@@ -9,4 +9,4 @@ problem = ODEProblem(ODE_adiabatic, u0, (0.0, 4.0), sys)
 solution = solve(problem, RK4(); dt=1e-4, adaptive=false, saveat=1/30)
 
 animation = utube_animation(solution, geometry)
-gif(animation, joinpath(@__DIR__, "adiabatic_utube.gif"); fps=30)
+gif(animation, joinpath(@__DIR__, "adiabatic_utube.gif"); fps=15)

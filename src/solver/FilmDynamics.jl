@@ -50,10 +50,12 @@ end
 
 # Each film is independent of the other for the simple case (1)
 function _simple_case_dAdt_L(ṁ_latent, ρₗ, Af, dLdt, Ad_int, v_int, Lf)
+    iszero(Lf) && iszero(ṁ_latent) && return 0.0
     return (-ṁ_latent / ρₗ - Af * dLdt - Ad_int * v_int) / Lf
 end
 
 function _simple_case_dAdt_R(ṁ_latent, ρₗ, Af, dLdt, Ad_int, v_int, Lf)
+    iszero(Lf) && iszero(ṁ_latent) && return 0.0
     return (-ṁ_latent / ρₗ - Af * dLdt + Ad_int * v_int) / Lf
 end
 
