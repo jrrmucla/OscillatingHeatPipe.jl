@@ -19,7 +19,7 @@ function vapor_case(L_vapor::Vector{Float64},
     is_Lfilm_length_locked = (is_Lfilm_min_length .& .!is_Lfilm_lengthening)
     is_Rfilm_length_locked = (is_Rfilm_min_length .& .!is_Rfilm_lengthening)
     
-    case::Vector = zeros(length(L_vapor))
+    case = zeros(Int, length(L_vapor))
 
     for i in eachindex(L_vapor)
         if are_films_conjoined[i]
@@ -90,7 +90,7 @@ function _solve_films_in_bubble(::Val{2}, ρₗ::Float64,
     
     dAdt_R = _simple_case_dAdt_R(ṁf_latent_R, ρₗ, Af_R, dLdt_R, Ad_int_R, v_int_R, Lf_R);
     
-    return 0, dLdt_R, 0, dAdt_R, v_int_L, v_int_R
+    return 0.0, dLdt_R, 0.0, dAdt_R, v_int_L, v_int_R
 end
 
 """
@@ -109,7 +109,7 @@ function _solve_films_in_bubble(::Val{3}, ρₗ::Float64,
     Q_R = (Ac_int_R - Ad_int_R) * v_int_R
     v_int_R = (Q_R + ṁf_latent_R / ρₗ) / Ac_int_R
     
-    return dLdt_L, 0, dAdt_L, 0, v_int_L, v_int_R
+    return dLdt_L, 0.0, dAdt_L, 0.0, v_int_L, v_int_R
 end
 
 """
@@ -129,7 +129,7 @@ function _solve_films_in_bubble(::Val{4}, ρₗ::Float64,
     v_int_L = (Q_L - ṁf_latent_L / ρₗ) / Ac_int_L
     v_int_R = (Q_R + ṁf_latent_R / ρₗ) / Ac_int_R
     
-    return 0, 0, 0, 0, v_int_L, v_int_R
+    return 0.0, 0.0, 0.0, 0.0, v_int_L, v_int_R
 end
 
 """
@@ -178,10 +178,25 @@ function film_dynamics(ρₗ,
         v_int_L_normal, v_int_R_normal, L0threshold_film, L0threshold_pure_vapor)
 
     for i in eachindex(L_vapor)
-        dLdt_L[i], dLdt_R[i], dAdt_L[i], dAdt_R[i], v_int_L_final[i], v_int_R_final[i] =
-            _solve_films_in_bubble(Val(cases[i]), ρₗ, Lf_L[i], Af_L[i], Lf_R[i], Af_R[i],
-            ṁ_Lfilm_net[i], dLdt_L[i], v_int_L_normal[i], Ac_int_L[i], Ad_int_L[i],
-            ṁ_Rfilm_net[i], dLdt_R[i], v_int_R_normal[i], Ac_int_R[i], Ad_int_R[i])
+        args = (ρₗ, Lf_L[i], Af_L[i], Lf_R[i], Af_R[i],
+                ṁ_Lfilm_net[i], dLdt_L[i], v_int_L_normal[i], Ac_int_L[i], Ad_int_L[i],
+                ṁ_Rfilm_net[i], dLdt_R[i], v_int_R_normal[i], Ac_int_R[i], Ad_int_R[i])
+
+        # Optimization: literal Vals let Julia specialize each branch of the loop
+        result = if cases[i] == 1
+            _solve_films_in_bubble(Val(1), args...)
+        elseif cases[i] == 2
+            _solve_films_in_bubble(Val(2), args...)
+        elseif cases[i] == 3
+            _solve_films_in_bubble(Val(3), args...)
+        elseif cases[i] == 4
+            _solve_films_in_bubble(Val(4), args...)
+        elseif cases[i] == 5
+            _solve_films_in_bubble(Val(5), args...)
+        else
+            throw(ArgumentError("Unknown film case $(cases[i])"))
+        end
+        dLdt_L[i], dLdt_R[i], dAdt_L[i], dAdt_R[i], v_int_L_final[i], v_int_R_final[i] = result
     end
 
     return dLdt_L, dLdt_R, dAdt_L, dAdt_R, v_int_L_final, v_int_R_final
