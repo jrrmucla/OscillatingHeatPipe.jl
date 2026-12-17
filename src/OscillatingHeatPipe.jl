@@ -34,6 +34,7 @@ include("utils/Heatercondenser.jl")
 include("utils/Plotrecipe.jl")
 
 include("solver/CommonDynamics.jl")
+include("solver/FilmDynamics.jl")
 include("solver/Thermomodel.jl")
 include("solver/NonuniformDynamics.jl")
 include("solver/Tools.jl")

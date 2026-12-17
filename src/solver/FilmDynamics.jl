@@ -1,21 +1,23 @@
 function vapor_case(L_vapor::Vector{Float64},
-    L_Lfilm::Vector{Float64}, L_Rfilm::Vector{Float64},
+    L_Lfilm::Vector{Float64},    L_Rfilm::Vector{Float64},
     dLdt_Lfilm::Vector{Float64}, dLdt_Rfilm::Vector{Float64},
-    L0threshold_film::Float64, L0threshold_pure_vapor::Float64)::Vector{Int}
+    v_int_L::Vector{Float64},    v_int_R::Vector{Float64},
+    L0threshold_film::Float64,   L0threshold_pure_vapor::Float64)::Vector{Int}
     
-    is_Lfilm_min_length = Bool.(L_Lfilm .<= L0threshold_film)
-    is_Rfilm_min_length = Bool.(L_Rfilm .<= L0threshold_film)
+    is_Lfilm_min_length = (L_Lfilm .<= L0threshold_film)
+    is_Rfilm_min_length = (L_Rfilm .<= L0threshold_film)
     
-    is_Lfilm_lengthening = Bool.(dLdt_Lfilm .> 0)
-    is_Rfilm_lengthening = Bool.(dLdt_Rfilm .> 0)
+    is_Lfilm_lengthening = (dLdt_Lfilm .> 0)
+    is_Rfilm_lengthening = (dLdt_Rfilm .> 0)
     
-    are_films_conjoined = Bool.(heaviside.(-L_vapor .+ L_Lfilm .+ L_Rfilm .+ L0threshold_pure_vapor))
-    are_films_approaching =
-        Bool.((v_int_L .+ dLdt_Lfilm) .> (v_int_R .- dLdt_Rfilm))
+    are_films_conjoined = 
+        ((L_Lfilm .+ L_Rfilm .+ L0threshold_pure_vapor) .>= L_vapor)
+    are_films_approaching = 
+        ((v_int_L .+ dLdt_Lfilm) .> (v_int_R .- dLdt_Rfilm))
 
-    # This films can't get any shorter, but they want to!
-    is_Lfilm_length_locked = (is_Lfilm_min_length .& ~is_Lfilm_lengthening)
-    is_Rfilm_length_locked = (is_Rfilm_min_length .& ~is_Rfilm_lengthening)
+    # These films can't get any shorter, but they want to!
+    is_Lfilm_length_locked = (is_Lfilm_min_length .& .!is_Lfilm_lengthening)
+    is_Rfilm_length_locked = (is_Rfilm_min_length .& .!is_Rfilm_lengthening)
     
     case::Vector = zeros(length(L_vapor))
 
@@ -149,33 +151,38 @@ function _solve_films_in_bubble(::Val{5}, ρₗ::Float64,
 end
 
 """
-    film_dynamics() -> (dLdt_L, dLdt_R, dAdt_L, dAdt_R, v_int_L, v_int_R)
+    film_dynamics() -> (dLdt_L, dLdt_R, dAdt_L, dAdt_R, v_int_L_final, v_int_R_final)
 
-Solve film dynamics for either type of tube.
+Solve film dynamics for either type of tube. The returned interface velocities
+are stored separately so the normal velocities remain available for momentum calculations.
 
 Spanning films are redistributed by the despanning callback after accepted steps.
 """
 function film_dynamics(ρₗ,
-    ṁ_Lfilm_net, ṁ_Lfilm_positive, ṁ_Lfilm_negative, v_int_L, Ac_int_L, Ad_int_L, Af_L, Lf_L,
-    ṁ_Rfilm_net, ṁ_Rfilm_positive, ṁ_Rfilm_negative, v_int_R, Ac_int_R, Ad_int_R, Af_R, Lf_R,
+    ṁ_Lfilm_net, ṁ_Lfilm_positive, ṁ_Lfilm_negative, v_int_L_normal, Ac_int_L, Ad_int_L, Af_L, Lf_L,
+    ṁ_Rfilm_net, ṁ_Rfilm_positive, ṁ_Rfilm_negative, v_int_R_normal, Ac_int_R, Ad_int_R, Af_R, Lf_R,
     L_vapor::Vector{Float64},
     Eratio_plus::AbstractFloat, Eratio_minus::AbstractFloat,
     L0threshold_film::AbstractFloat, L0threshold_pure_vapor::AbstractFloat)
 
-    dLdt_L = -(ṁ_Lfilm_positive .* Eratio_plus .+ ṁ_Lfilm_negative .* Eratio_minus) ./ (ρₗ .* Af_L) .- v_int_L
-    dLdt_R = -(ṁ_Rfilm_positive .* Eratio_plus .+ ṁ_Rfilm_negative .* Eratio_minus) ./ (ρₗ .* Af_R) .+ v_int_R
+    dLdt_L = -(ṁ_Lfilm_positive .* Eratio_plus .+ ṁ_Lfilm_negative .* Eratio_minus) ./ (ρₗ .* Af_L) .- v_int_L_normal
+    dLdt_R = -(ṁ_Rfilm_positive .* Eratio_plus .+ ṁ_Rfilm_negative .* Eratio_minus) ./ (ρₗ .* Af_R) .+ v_int_R_normal
 
     dAdt_L = zeros(Float64, length(L_vapor))
     dAdt_R = zeros(Float64, length(L_vapor))
 
-    cases = vapor_case(L_vapor, Lf_L, Lf_R, dLdt_L, dLdt_R, L0threshold_film, L0threshold_pure_vapor)
+    v_int_L_final = similar(v_int_L_normal)
+    v_int_R_final = similar(v_int_R_normal)
+
+    cases = vapor_case(L_vapor, Lf_L, Lf_R, dLdt_L, dLdt_R,
+        v_int_L_normal, v_int_R_normal, L0threshold_film, L0threshold_pure_vapor)
 
     for i in eachindex(L_vapor)
-        dLdt_L[i], dLdt_R[i], dAdt_L[i], dAdt_R[i], v_int_L[i], v_int_R[i] = 
+        dLdt_L[i], dLdt_R[i], dAdt_L[i], dAdt_R[i], v_int_L_final[i], v_int_R_final[i] =
             _solve_films_in_bubble(Val(cases[i]), ρₗ, Lf_L[i], Af_L[i], Lf_R[i], Af_R[i],
-            ṁ_Lfilm_net[i], dLdt_L[i], v_int_L[i], Ac_int_L[i], Ad_int_L[i],
-            ṁ_Rfilm_net[i], dLdt_R[i], v_int_R[i], Ac_int_R[i], Ad_int_R[i])
+            ṁ_Lfilm_net[i], dLdt_L[i], v_int_L_normal[i], Ac_int_L[i], Ad_int_L[i],
+            ṁ_Rfilm_net[i], dLdt_R[i], v_int_R_normal[i], Ac_int_R[i], Ad_int_R[i])
     end
 
-    return dLdt_L, dLdt_R, dAdt_L, dAdt_R, v_int_L, v_int_R
+    return dLdt_L, dLdt_R, dAdt_L, dAdt_R, v_int_L_final, v_int_R_final
 end

@@ -3,7 +3,7 @@ export dMdtdynamicsmodel,dynamicsmodel_steadyfilm,wallmodel,dynamicsmodel,sys_to
 function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
     Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
     Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-    Af_L, Af_R, rhs_dXdt, rhs_g, gravity_forces, rhs_press, P)
+    Af_L, Af_R, gravity_forces, P, LHS_unsteady_term)
 
     #. initialize vapor velocities for left (smaller ξ) and right (larger ξ) side
     numofvaporbubble = numofliquidslug - 1
@@ -12,15 +12,13 @@ function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit
 
     # get average velocities of the liquid slugs
     v_momentum = liquid_velocity
-    v_momentum_vapor_end = v_momentum[2:end]
-    v_momentum_vapor_start = v_momentum[1:end-1]
 
     # Continuity of Liquid Slugs to determine interface velocities
     # Ref: Yuxuan 2024 (1)
     v_liquid_left_normal  = v_momentum .+ v_momentum .* Adeposit_left ./ (Ac .- Adeposit_left)
     v_liquid_right_normal = v_momentum .+ v_momentum .* Adeposit_right ./(Ac .- Adeposit_right)
     
-    rhs_dLdt = -v_momentum .* (v_liquid_right_normal .- v_liquid_left_normal) ./ liquid_length
+    contraction_term = ρₗ .* Ac .* v_momentum .* (v_liquid_right_normal .- v_liquid_left_normal)
 
     # vapor δ
     v_vapor_left_normal = v_liquid_right_normal[1:end-1]
@@ -34,9 +32,14 @@ function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit
     dMdt_latent_start_negative = dMdt_latent_start .- dMdt_latent_start_positive
     dMdt_latent_end_negative   = dMdt_latent_end   .- dMdt_latent_end_positive
 
-    dLdt_start,dLdt_end,dAdt_start,dAdt_end,v_vapor_start_final,v_vapor_end_final = film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_start_positive,dMdt_latent_start_negative,Eratio_plus,Eratio_minus,
-    v_vapor_left_normal,dMdt_latent_end_positive,dMdt_latent_end_negative,v_vapor_right_normal,Adeposit_vapor_start,Adeposit_vapor_end,
-    Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshold_pure_vapor,v_momentum_vapor_start,v_momentum_vapor_end,Af_L,Af_R)
+    Ac_int = fill(Ac, numofvaporbubble)
+    dLdt_start, dLdt_end, dAdt_start, dAdt_end, v_vapor_start_final, v_vapor_end_final =
+        film_dynamics(ρₗ,
+            dMdt_latent_start, dMdt_latent_start_positive, dMdt_latent_start_negative,
+            v_vapor_left_normal, Ac_int, Adeposit_vapor_start, Af_L, Lfilm_start,
+            dMdt_latent_end, dMdt_latent_end_positive, dMdt_latent_end_negative,
+            v_vapor_right_normal, Ac_int, Adeposit_vapor_end, Af_R, Lfilm_end,
+            Lvaporplug, Eratio_plus, Eratio_minus, L0threshold_film, L0threshold_pure_vapor)
 
     v_liquid_left_final = [0.0;vcat(v_vapor_end_final...)]
     v_liquid_right_final = [vcat(v_vapor_start_final...);0.0]
@@ -44,24 +47,20 @@ function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit
     du[1                 : numofliquidslug  ] = Ac * v_liquid_left_final
     du[numofliquidslug+1 : 2*numofliquidslug] = Ac * v_liquid_right_final
 
-    # up tp here
-    for i = 1:numofliquidslug
-        if (i != 1) && (i != numofliquidslug)
-            du[2*numofliquidslug + 2*i-1] = rhs_dXdt[i] + rhs_g[i]*gravity_forces[i] / (ρₗ * Ac) + rhs_press[i] * (P[i-1]-P[i]) + rhs_dLdt[i]
-        else
-            # the slugs at the start and end of the tubes have no bulk
-            # velocity (or volumetric flow rate)
-            du[2*numofliquidslug + 2*i-1] = 0.0
-        end                
+    # End slugs have fixed bulk flow. Only interior slugs have two adjacent bubbles.
+    shear = sys.tube.Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, sys.liquid.μₗ, ρₗ)
+    n = numofliquidslug
+    for i in 2:n-1
+        pressure = Ac * (P[i-1] - P[i])
+        du[2n+i] = Ac / LHS_unsteady_term[i] * (shear[i] + pressure + gravity_forces[i] - contraction_term[i])
     end
 
-    du[4*numofliquidslug+1:4*numofliquidslug+numofvaporbubble] = dMdt_latent_start+dMdt_latent_end
-    du[4*numofliquidslug+numofvaporbubble+1:4*numofliquidslug+2*numofvaporbubble] .= 0.0 # equals to 0 for now
-    du[4*numofliquidslug+2*numofvaporbubble+1:4*numofliquidslug+3*numofvaporbubble] .= 0.0 # equals to 0 for now
-    # du[4*numofliquidslug+numofvaporbubble+1:4*numofliquidslug+2*numofvaporbubble] = dAdt_start # equals to 0 for now
-    # du[4*numofliquidslug+2*numofvaporbubble+1:4*numofliquidslug+3*numofvaporbubble] = dAdt_end # equals to 0 for now
-    du[4*numofliquidslug+3*numofvaporbubble+1:4*numofliquidslug+4*numofvaporbubble] = dLdt_start # equals to 0 for now
-    du[4*numofliquidslug+4*numofvaporbubble+1:4*numofliquidslug+5*numofvaporbubble] = dLdt_end # equals to 0 for now
+    m = numofvaporbubble
+    du[3n+1:3n+m] = dMdt_latent_start + dMdt_latent_end
+    du[3n+m+1:3n+2m] = dAdt_start
+    du[3n+2m+1:3n+3m] = dAdt_end
+    du[3n+3m+1:3n+4m] = dLdt_start
+    du[3n+4m+1:3n+5m] = dLdt_end
 
     return du
 end
@@ -78,8 +77,6 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
 
     # get bulk velocities of the liquid slugs
     v_liquid_bulk = liquid_velocity
-    v_momentum_vapor_end = v_liquid_bulk
-    v_momentum_vapor_start = [v_liquid_bulk[end];v_liquid_bulk[1:end-1]]
 
     # Continuity of Liquid Slugs to determine interface velocities
     # Ref: Yuxuan 2024 (1)
@@ -104,9 +101,14 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
     dMdt_latent_start_negative = dMdt_latent_start .- dMdt_latent_start_positive
     dMdt_latent_end_negative =   dMdt_latent_end   .- dMdt_latent_end_positive
 
-    dLdt_start,dLdt_end,dAdt_start,dAdt_end,v_vapor_start_final,v_vapor_end_final = film_dynamics(ρₗ, Ac,dMdt_latent_start,dMdt_latent_end,dMdt_latent_start_positive,dMdt_latent_start_negative,Eratio_plus,Eratio_minus,
-    v_vapor_left_normal,dMdt_latent_end_positive,dMdt_latent_end_negative,v_vapor_right_normal,Adeposit_vapor_start,Adeposit_vapor_end,
-    Lvaporplug,Lfilm_start,Lfilm_end,L0threshold_film,L0threshold_pure_vapor,v_momentum_vapor_start,v_momentum_vapor_end,Af_L,Af_R)
+    Ac_int = fill(Ac, numofvaporbubble)
+    dLdt_start, dLdt_end, dAdt_start, dAdt_end, v_vapor_start_final, v_vapor_end_final =
+        film_dynamics(ρₗ,
+            dMdt_latent_start, dMdt_latent_start_positive, dMdt_latent_start_negative,
+            v_vapor_left_normal, Ac_int, Adeposit_vapor_start, Af_L, Lfilm_start,
+            dMdt_latent_end, dMdt_latent_end_positive, dMdt_latent_end_negative,
+            v_vapor_right_normal, Ac_int, Adeposit_vapor_end, Af_R, Lfilm_end,
+            Lvaporplug, Eratio_plus, Eratio_minus, L0threshold_film, L0threshold_pure_vapor)
 
     v_liquid_left_final = v_vapor_end_final
     v_liquid_right_final = [@view v_vapor_start_final[2:end];v_vapor_start_final[1]]
@@ -130,10 +132,10 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
 
     # new state vector only changes indices
     du[3*numofliquidslug+1:4*numofliquidslug] = dMdt_latent_start+dMdt_latent_end
-    du[4*numofliquidslug+1:5*numofliquidslug] = dAdt_start # equals to 0 for now
-    du[5*numofliquidslug+1:6*numofliquidslug] = dAdt_end # equals to 0 for now
-    du[6*numofliquidslug+1:7*numofliquidslug] = dLdt_start # equals to 0 for now
-    du[7*numofliquidslug+1:8*numofliquidslug] = dLdt_end # equals to 0 for now
+    du[4*numofliquidslug+1:5*numofliquidslug] = dAdt_start
+    du[5*numofliquidslug+1:6*numofliquidslug] = dAdt_end
+    du[6*numofliquidslug+1:7*numofliquidslug] = dLdt_start
+    du[7*numofliquidslug+1:8*numofliquidslug] = dLdt_end
 
     return du
 end
@@ -195,7 +197,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
         return _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
             Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
             Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-            Af_L, Af_R, rhs_dXdt, rhs_g, gravity_forces, rhs_press, P)
+            Af_L, Af_R, gravity_forces, P, LHS_unsteady_term)
     end
 
     if closedornot == true
@@ -207,11 +209,9 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
 end
 
 """
-Refactoring plan is switch cases to be bubble-wise not film wise, overload a solver, broadcast
-"""
+    film_dynamics(ρₗ, Ac, ...)
 
-"""
-    film_dynamics()
+Legacy film-wise solver retained for comparison with the bubble-wise method.
 
 Return dLdt, dAdt, and modified liquid-film interface velocities based on what the films are doing.
 

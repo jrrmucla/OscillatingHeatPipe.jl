@@ -242,8 +242,7 @@ end
         Adeposit_left, Adeposit_right = Af_at_interfaces(sys_tube, ξ_L, ξ_R, V)
         V_normal_start = circshift(Ac ./ (Ac .- Adeposit_right) .*  V,1)
         V_normal_end = Ac ./ (Ac .- Adeposit_left) .*  V
-        V_start_case5 = Ac / (Ac - Af_R[5]) *  V[4]
-        V_end_case5   = Ac / (Ac - Af_L[4]) *  V[4]
+        # Spanning bubbles 4 and 5 retain normal velocities until the despanning callback.
 
 
         #case 2 to 5: set different initial film thicknesses
@@ -275,7 +274,7 @@ end
             V_end_analytical = [V_normal_end[1],
                                 V[2],
                                 V_normal_end[3],
-                                V_end_case5,
+                                V_normal_end[4],
                                 V_normal_end[5]]
             else
 
@@ -283,7 +282,7 @@ end
                             V[1],
                             V_normal_start[3],
                             V_normal_start[4],
-                            V_start_case5]
+                            V_normal_start[5]]
             V_end_analytical = [V_normal_end[1],
                             V_normal_end[2],
                             V_normal_end[3],
