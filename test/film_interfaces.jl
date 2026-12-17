@@ -34,8 +34,8 @@ using OscillatingHeatPipe
                 Af_L=collect(1:nvapor) .* 1e-9,
                 Af_R=collect(1:nvapor) .* 7e-9,
                 Lfilm_start=fill(0.01, nvapor), Lfilm_end=fill(0.01, nvapor))
-            uniform_mapping = Mapping(ntuple(_ -> placeholder, 6)...)
-            variable_mapping = Mapping(ntuple(_ -> placeholder, 6)...)
+            uniform_mapping = Mapping(placeholder)
+            variable_mapping = Mapping(placeholder)
             uniform = UniformPhpSystem(uniform_tube, liquid, vapor, wall, properties,
                                        uniform_mapping, Cache(Any[], 0.0))
             variable = ohp.VariablePhpSystem(variable_tube, liquid, vapor, wall,

@@ -16,7 +16,7 @@ mutable struct OHPGravity end
     plot(OHPGravity(), x, y, potential_matrix)
 
 Color the tube centerline by gravitational potential per unit mass [J/kg].
-The result form uses the solver's stored `heightg_interp`, including custom
+The result form uses the solver's gravity mapping, including custom
 potential functions and their reference level. The coordinate form accepts
 one potential value per point; `closedornot=true` joins the last point to the first.
 The matrix form draws a spatial heatmap with rows corresponding to `y` and
@@ -27,7 +27,7 @@ interpolant alone does not define a potential away from the centerline.
     sys = result.integrator_tube.p
     model = result.integrator_plate.p.forcing["heating models"][end]
     shape = model.transform(model.shape)
-    potential = sys.mapping.heightg_interp.(sys.wall.Xarray)
+    potential = sys.mapping.gravity_integral_solution(sys.wall.Xarray; potential_only=true)
     closedornot := sys.tube.closedornot
     OHPGravity(), shape.x, shape.y, potential
 end

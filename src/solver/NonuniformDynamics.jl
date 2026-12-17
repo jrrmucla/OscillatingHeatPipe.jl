@@ -76,7 +76,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
         sys, liquid_ξ_left, liquid_ξ_right
     )
 
-    F_gravity = zeros(n_liquid_slugs) # TODO soon
+    F_gravity = _calculate_gravity_forces(sys, liquid_ξ_left, liquid_ξ_right)
 
     contraction_term = ρₗ .* Q_B .* (Q_right_interface ./ Ac_right_interface .- Q_left_interface ./ Ac_left_interface)
 
@@ -141,32 +141,6 @@ function _slug_segment_pairs(
     end
     return segments_by_slug
 end
-
-"""
-The exact solution for this term is given by ∫ ρ*(n̂(ξ)⋅ĝ(ξ))*Ac(ξ) dξ, from ξ_left to ξ_right
-- Yuxuan 2024 makes the approximation of Ac const, so we get ρ*Ac*∫(n̂(ξ)⋅ĝ(ξ))dξ.
-    Since gravity (if the field is the same everywhere) is conservative, we can just evaluate the scalar 
-    potential at the endpoints. This potential is `heightg` (Φ), so we get the uniform expression of ρ*Ac*(Φ(ξ_R)-Φ(ξ_L)).
-- In the non-uniform case, we need to solve a more complex integral of ρ ∫ [n̂(ξ)⋅ĝ(ξ)]*Ac(ξ) dξ. 
-    The plan is to pre-compute that integral and reuse the interpolation at each timestep since potential != fn(t).
-"""
-function _calculate_gravity_forces(sys::VariablePhpSystem, liquid_ξ_left::Vector{Float64}, liquid_ξ_right::Vector{Float64}, segments_by_slug::Vector{Vector{Tuple{Float64,Float64}}})
-    nL = length(liquid_ξ_left)
-    F_gravity_conservative = zeros(nL)
-    for i in eachindex(liquid_ξ_left)
-        for (ξ1,ξ2) in segments_by_slug[i]
-            F_gravity_conservative[i] += 0
-        end
-    end
-    return
-end
-
-"""
-ρ ∫ [n̂(ξ)⋅ĝ(ξ)]*Ac(ξ) dξ over a piecewise-linear segment
- = ρ ∫ [n̂(ξ)⋅ĝ(ξ)]*(mξ+b) dξ
- = ρ*b*[Φ(ξ2)-Φ(ξ1)] + ρ*m*∫ [n̂(ξ)⋅ĝ(ξ)] ξ dξ
-"""
-_gravity_force_piecewise_segment()
 
 """
     _calculate_solid_surface_forces(sys, liquid_ξ_left, liquid_ξ_right)

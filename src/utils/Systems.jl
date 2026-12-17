@@ -96,15 +96,25 @@ Mapping is a struct containing interpolation data
     θ_interp_liquidtowall   temperature interpolation from OHP to wall
     H_interp_liquidtowall   heat transfer coefficient interpolation from OHP to wall
     P_interp_liquidtowall   pressure interpolation from OHP to wall
-    heightg_interp          gravitational potential Φ [J/kg = m2/s2] d(Φ) = g⋅dξ
+    gravity_integral_solution    ``G(ξ) = -\\int_{0}^{ξ} Ac dΦ``, with Φ available via potential_only=true
 """
 mutable struct Mapping
-    θ_interp_walltoliquid    :: AbstractInterpolation
-    curv_interp_walltoliquid :: AbstractInterpolation
-    θ_interp_liquidtowall    :: AbstractInterpolation
-    H_interp_liquidtowall    :: AbstractInterpolation
-    P_interp_liquidtowall    :: AbstractInterpolation
-    heightg_interp           :: AbstractInterpolation
+    θ_interp_walltoliquid     :: AbstractInterpolation
+    curv_interp_walltoliquid  :: AbstractInterpolation
+    θ_interp_liquidtowall     :: AbstractInterpolation
+    H_interp_liquidtowall     :: AbstractInterpolation
+    P_interp_liquidtowall     :: AbstractInterpolation
+    gravity_integral_solution :: Function
+end
+
+"""
+    Mapping(placeholder::AbstractInterpolation; gravity_integral_solution=zero)
+
+Build a fixture mapping that shares one interpolant across all wall and fluid
+fields. Supply a gravity integral when testing gravitational forces.
+"""
+function Mapping(placeholder::AbstractInterpolation; gravity_integral_solution=zero)
+    return Mapping(ntuple(_ -> placeholder, 5)..., gravity_integral_solution)
 end
 
 """

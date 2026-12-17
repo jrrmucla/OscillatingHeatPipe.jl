@@ -194,12 +194,7 @@ function initialize_ohpsys(sys::ILMSystem,p_fluid,power;closedornot=DEFAULT_CLOS
     @unpack x,y = ohp.transform(ohp.shape)
     sys0_nomapping = PhpSystem_nomapping(tube,liquids,vapors,wall,propconvert);
     
-    # Gravitational Potential (as a function of space and time)
-    # we require the mapping function's signiture ~ fn(g, x, y)
-    @assert applicable(g_potential_fn, g, x, y)
-    ht = g_potential_fn(g,x,y)
-    heightg_interp = linear_interpolation(Xwallarray,ht,extrapolation_bc = Line())
-    
+    heightg_interp = gravity_potential_interpolation(Xwallarray, g, x, y, g_potential_fn)
     mapping = initialize_interpolations(sys0_nomapping, heightg_interp)
 
     # Cache

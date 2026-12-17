@@ -3,7 +3,7 @@ export dMdtdynamicsmodel,dynamicsmodel_steadyfilm,wallmodel,dynamicsmodel,sys_to
 function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
     Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
     Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-    Af_L, Af_R, rhs_dXdt, rhs_g, heightg, rhs_press, P)
+    Af_L, Af_R, rhs_dXdt, rhs_g, gravity_forces, rhs_press, P)
 
     #. initialize vapor velocities for left (smaller ξ) and right (larger ξ) side
     numofvaporbubble = numofliquidslug - 1
@@ -47,7 +47,7 @@ function _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit
     # up tp here
     for i = 1:numofliquidslug
         if (i != 1) && (i != numofliquidslug)
-            du[2*numofliquidslug + 2*i-1] = rhs_dXdt[i] + rhs_g[i]*(heightg[i][1]-heightg[i][end]) + rhs_press[i] * (P[i-1]-P[i]) + rhs_dLdt[i]
+            du[2*numofliquidslug + 2*i-1] = rhs_dXdt[i] + rhs_g[i]*gravity_forces[i] / (ρₗ * Ac) + rhs_press[i] * (P[i-1]-P[i]) + rhs_dLdt[i]
         else
             # the slugs at the start and end of the tubes have no bulk
             # velocity (or volumetric flow rate)
@@ -69,7 +69,7 @@ end
 function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
     Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
     Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-    Af_L, Af_R, heightg, P, LHS_unsteady_term)
+    Af_L, Af_R, gravity_forces, P, LHS_unsteady_term)
 
     #. initialize vapor velocities for left (smaller ξ) and right (larger ξ) side
     numofvaporbubble = numofliquidslug
@@ -126,7 +126,6 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
     fluid_surface_forces = Ac .* (P .- circshift(P,-1))
     print("Fluid Forces (Uniform): ")
     println(fluid_surface_forces)
-    gravity_forces = ρₗ .* Ac .* (first.(heightg)-last.(heightg))
     print("Gravity Forces (Uniform): ")
     println(gravity_forces)
 
@@ -186,11 +185,7 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
 
     Lvaporplug = ξ_to_vapor_length(liquid_ξ_left, liquid_ξ_right,L,closedornot)
 
-    # get gravity potential
-    heightg_interp = sys.mapping.heightg_interp
-    Xp1 = liquid_ξ_left
-    Xp2 = liquid_ξ_right
-    heightg = map(tuple,heightg_interp(Xp1),heightg_interp(Xp2))
+    gravity_forces = _calculate_gravity_forces(sys, liquid_ξ_left, liquid_ξ_right)
 
     Xpvapor = getXpvapor(liquid_interfaces,closedornot)
 
@@ -206,14 +201,14 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::UniformPhpSystem)
         return _open_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
             Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
             Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-            Af_L, Af_R, rhs_dXdt, rhs_g, heightg, rhs_press, P)
+            Af_L, Af_R, rhs_dXdt, rhs_g, gravity_forces, rhs_press, P)
     end
 
     if closedornot == true
         return _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adeposit_left, Adeposit_right,
             Ac, liquid_length, Xpvapor, ρₗ, Eratio_plus, Eratio_minus,
             Lvaporplug, Lfilm_start, Lfilm_end, L0threshold_film, L0threshold_pure_vapor,
-            Af_L, Af_R, heightg, P, LHS_unsteady_term)
+            Af_L, Af_R, gravity_forces, P, LHS_unsteady_term)
     end
 end
 

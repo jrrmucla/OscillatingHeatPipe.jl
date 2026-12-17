@@ -23,7 +23,7 @@ using OscillatingHeatPipe
         for tube in (uniform_tube, constant_tube, varying_tube)
             ctor = tube isa UniformTube ? UniformPhpSystem : ohp.VariablePhpSystem
             sys = ctor(tube, liquid, Vapor(k=0.1, P=[1e5], Af_L=[0.0], Af_R=[0.0], Lfilm_start=[0.0], Lfilm_end=[0.0]), wall, properties,
-                Mapping(ntuple(_ -> placeholder, 6)...), Cache(Any[], 0.0))
+                Mapping(placeholder), Cache(Any[], 0.0))
             actual = only(liquidmodel(sys))
             # Unit temperature impulse: diffusion into neighbors plus local wall cooling.
             cooling = 2.0 * ohp.Pc(tube, nodes[1][3]) / (3.0 * 4.0 * ohp.Ac(tube, nodes[1][3]))

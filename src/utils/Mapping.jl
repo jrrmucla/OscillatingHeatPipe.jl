@@ -4,32 +4,33 @@ export initialize_interpolations, refresh_interpolations, slug_interp
     initialize_interpolations(sys::AbstractPHP, map_ξ_to_heightg::AbstractInterpolation)
 
 Returns a Mapping for sys. Creates wall and fluid interpolations and stores
-the gravitational potential interpolant. Geometry lookups live in the tube.
+the gravity integral. Geometry lookups live in the tube.
 
 After initialization, use `refresh_interpolations(sys)` to reuse the
 fixed tube geometry instead of constructing it again.
 """
 function initialize_interpolations(sys::AbstractPHP, map_ξ_to_heightg::AbstractInterpolation)
-    return assemble_interpolations(sys, map_ξ_to_heightg)
+    gravity = construct_exact_gravity_integral_solution(sys.tube, map_ξ_to_heightg)
+    return assemble_interpolations(sys, gravity)
 end
 
 """
     refresh_interpolations(sys::AbstractPHP)
 
 Return a new Mapping using the current wall and fluid state. Rebuilds wall and fluid interps. 
-Does not rebuild geometric interps or the gravity-potential interp.
+Does not rebuild geometric interps or the gravity integral.
 """
 function refresh_interpolations(sys::AbstractPHP)
     mapping = sys.mapping
-    return assemble_interpolations(sys, mapping.heightg_interp)
+    return assemble_interpolations(sys, mapping.gravity_integral_solution)
 end
 
-function assemble_interpolations(sys::AbstractPHP, map_ξ_to_heightg::AbstractInterpolation)
+function assemble_interpolations(sys::AbstractPHP, gravity::Function)
     map_ξ_to_θw, map_ξ_to_wall_curvature, map_ξ_to_θf, map_ξ_to_Hf, map_ξ_to_Pf =
         sys_interpolation(sys)
     return Mapping(map_ξ_to_θw, map_ξ_to_wall_curvature,
                    map_ξ_to_θf, map_ξ_to_Hf, map_ξ_to_Pf,
-                   map_ξ_to_heightg)
+                   gravity)
 end
 
 function sys_interpolation(sys)

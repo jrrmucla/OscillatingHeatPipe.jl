@@ -50,8 +50,7 @@ end
     @test ohp.map_ξ_to_ζ(variable, 0.5) ≈ 1.75
 
     placeholder = linear_interpolation([0.0, 2.0], [1.0, 1.0])
-    mapping = Mapping(ntuple(_ -> placeholder, 6)...)
-    @test fieldcount(Mapping) == 6
+    mapping = Mapping(placeholder)
     rectangular = RectangularTube([0.0, 1.0, 2.0], 1.0, [2.0, 4.0, 2.0],
                                   [0.0, 0.0], false, 10)
     @test rectangular isa ohp.VariableTube
@@ -70,10 +69,12 @@ end
         @test ohp.Pc(sys, positions) == ohp.Pc(tube, positions)
         @test ohp.Ac(sys, positions) == ohp.Ac(tube, positions)
         initial = ohp.initialize_interpolations(sys, placeholder)
-        refreshed = ohp.refresh_interpolations(sys)
+        refreshed = ohp.refresh_interpolations(GeometryTestSystem(tube, initial))
+        @test refreshed.gravity_integral_solution === initial.gravity_integral_solution
+        @test initial.gravity_integral_solution(1.0) == 0.0
         @test initial isa Mapping
         @test refreshed isa Mapping
-        @test refreshed.heightg_interp === placeholder
+        @test refreshed.gravity_integral_solution(1.0; potential_only=true) == 1.0
         @test sys.tube === tube
     end
     @test ohp.Dh(uniform, 0.5) == 2.0

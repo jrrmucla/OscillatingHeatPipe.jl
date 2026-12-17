@@ -22,6 +22,7 @@ export expfileDict,INCHES, GRAVITY
 include("constants.jl")
 include("utils/Tube.jl")
 include("utils/Systems.jl")
+include("solver/Gravity.jl")
 include("solver/StateVectors.jl")
 include("utils/CoolProp.jl")
 include("utils/Preprocessing.jl")

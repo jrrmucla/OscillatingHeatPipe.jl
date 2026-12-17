@@ -64,11 +64,11 @@ using LinearAlgebra
         rhs_dLdt = -ρₗ .* Ac .* V .*  dLdt ./ lhs
 
         # analytical solution for gravity term, gh is the gravitational energy per unit mass
-        heightg_interp = sys_tube.mapping.heightg_interp
+        G = sys_tube.mapping.gravity_integral_solution
         Xp1 = [elem[1] for elem in Xp]
         Xp2 = [elem[2] for elem in Xp]
-        heightg_Xp1 = heightg_interp(Xp1)
-        heightg_Xp2 = heightg_interp(Xp2)
+        heightg_Xp1 = G(Xp1; potential_only=true)
+        heightg_Xp2 = G(Xp2; potential_only=true)
         Δgh = heightg_Xp2 .- heightg_Xp1
         rhs_g_gh = -Δgh .* Ac*ρₗ ./ lhs
 

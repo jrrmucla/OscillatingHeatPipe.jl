@@ -1,20 +1,10 @@
-export getgvec,getgh,delta, # get actrual heightg of the tube
-ξ_to_vapor_length,ξ_to_liquid_length,ζ_to_vapor_volume,ζ_to_liquid_volume,getXpvapor, # transfer Xp to the length of vapors, length of liquids, and Xp for vapor.
-# ifamong,constructXarrays,
+export delta,ξ_to_vapor_length,ξ_to_liquid_length,
+ζ_to_vapor_volume,ζ_to_liquid_volume,getXpvapor, # transfer Xp to the length of vapors, length of liquids, and Xp for vapor.
 Hfilm,getδarea,getδFromδarea,getMvapor,getMfilm,getMliquid,getMtotal,getchargeratio,get_vapor_volume,
 getCa,f_churchill,Catoδ,RntoΔT
 
 # typing of NamedTuple as an alternative to AbstractPHP
 # is to allow for unit tests with minimal PHP-like tuples
-
-function getgvec(g0::T,g_angle::T=3/2*π) where {T<:Real}
-    g = g0*[cos(g_angle),sin(g_angle)]
-end
-
-function getgh(g::Vector{T},x::Vector{T},y::Vector{T}) where {T<:Real}
-    xy = [x';y']
-    vec(sum(-g .* xy,dims=1));
-end
 
 delta(n) = n != 0
 
