@@ -20,8 +20,6 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
     # 1st pass will only support closed tubes
     @assert sys.tube.closedornot == true;
 
-    du = zeros(size(u))
-    
     @unpack closedornot = sys.tube
     @unpack σ,μₗ,ρₗ,ζ_L,ζ_R,Q_B = sys.liquid
     @unpack P,Eratio_plus,Eratio_minus,Af_L,Af_R,Lfilm_start,Lfilm_end,ad_fac = sys.vapor
@@ -34,7 +32,6 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
     n_liquid_slugs::Int = length(sys.liquid.ζ_L)
     liquid_ξ_left = map_ζ_to_ξ.(Ref(sys.tube), ζ_L)
     liquid_ξ_right = map_ζ_to_ξ.(Ref(sys.tube), ζ_R)
-    liquid_lengths = ξ_to_liquid_length(liquid_ξ_left, liquid_ξ_right, Lt)
     liquid_volumes = ζ_to_liquid_volume(ζ_L, ζ_R, Vt)
 
     # cache some information about the vapor bubbles
@@ -57,32 +54,36 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
     Q_left_interface::Vector{Float64} = Q_B ./ (1.0 .- ((Af_left_interface ./ Ac_left_interface)))
     Q_right_interface::Vector{Float64} = Q_B ./ (1.0 .- ((Af_right_interface ./ Ac_right_interface)))
 
-    # Q = dζ/dt
-    du[               1 :   n_liquid_slugs] = Q_left_interface
-    du[n_liquid_slugs+1 : 2*n_liquid_slugs] = Q_right_interface
+    # Bubble i lies between slugs i-1 and i. All phase-change rates are zero.
+    latent = zeros(n_vapor_bubbles)
+    dL_L, dL_R, dA_L, dA_R, v_start, v_end = film_dynamics(ρₗ,
+        latent, latent, latent, circshift(Q_right_interface ./ Ac_right_interface, 1),
+        circshift(Ac_right_interface, 1), circshift(Af_right_interface, 1), Af_L, Lfilm_start,
+        latent, latent, latent, Q_left_interface ./ Ac_left_interface,
+        Ac_left_interface, Af_left_interface, Af_R, Lfilm_end,
+        vapor_lengths, Eratio_plus, Eratio_minus,
+        DEFAULT_L0_FILM_FRAC * L_newbubble, DEFAULT_L0_PURE_VAPOR_FRAC * L_newbubble)
+    Q_left_interface .= Ac_left_interface .* v_end
+    Q_right_interface .= Ac_right_interface .* circshift(v_start, -1)
 
-    # Conservation of Momentum
-    
-    # we will evaluate the slugs over simple segments
-    #segments_by_slug = _slug_segment_pairs(liquid_ξ_left, liquid_ξ_right, sys.tube)
+    dQdt = _momentum_dynamics(
+        sys, liquid_ξ_left, liquid_ξ_right, Q_B, Q_left_interface, Q_right_interface,
+        Ac_left_interface, Ac_right_interface)
 
-    ##
-    # https://www.jlhub.com/julia/manual/en/function/circshift
-    P_left_interface::Vector{Float64} = P # [Pa]
-    P_right_interface::Vector{Float64} = circshift(P, -1) # [Pa]
-    F_fluid_surfaces = (Ac_left_interface .* P_left_interface) .- (Ac_right_interface .* P_right_interface) # N
+    du = ζMAL_to_u(Q_left_interface, Q_right_interface, dQdt, latent, dA_L, dA_R, dL_L, dL_R)
+    # Full states may include inactive temperature blocks.
+    return length(u) == length(du) ? du : [du; zeros(length(u) - length(du))]
+end
 
-    F_solid_surfaces = _calculate_solid_surface_forces(
-        sys, liquid_ξ_left, liquid_ξ_right
-    )
-
-    F_gravity = _calculate_gravity_forces(sys, liquid_ξ_left, liquid_ξ_right)
-
-    contraction_term = ρₗ .* Q_B .* (Q_right_interface ./ Ac_right_interface .- Q_left_interface ./ Ac_left_interface)
-
-    du[2n_liquid_slugs+1: 3n_liquid_slugs] = (F_gravity .+ F_fluid_surfaces .+ F_solid_surfaces .- contraction_term) ./ (ρₗ .* liquid_lengths)
-
-    return du
+function _momentum_dynamics(sys, ξ_L, ξ_R, Q_B, Q_L, Q_R, A_L, A_R)
+    ρₗ = sys.liquid.ρₗ
+    P = sys.vapor.P
+    L_slugs = ξ_to_liquid_length(ξ_L, ξ_R, _tube_length(sys.tube))
+    F_fluid_surface = A_L .* P .- A_R .* circshift(P, -1)
+    F_solid_surface = _calculate_solid_surface_forces(sys, ξ_L, ξ_R)
+    F_gravity = _calculate_gravity_forces(sys, ξ_L, ξ_R)
+    contraction_term = ρₗ .* Q_B .* (Q_R ./ A_R .- Q_L ./ A_L)
+    return (F_gravity .+ F_fluid_surface .+ F_solid_surface .- contraction_term) ./ (ρₗ .* L_slugs)
 end
 
 """

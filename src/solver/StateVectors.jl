@@ -98,59 +98,49 @@ function newstate(sys0::AbstractPHP)
 end
 
 """
-    Given a new u and an old system, return a new system `sysnew`.
-    Does not update wall temperature. 
-    Updates interpolations based on the current wall temperature in sys0.
-
-    So this function is basically updating the system based on the most current u and wall temperature in sys0.
+Update slug and film geometry and bulk flow from the dynamics blocks.
+Return vapor masses for callers that also update pressure.
 """
-function getcurrentsys_nowall!(u,sys0)
-
-    indexes = Int64[]
-    θliquidrec = Array[]
-
-    for i in eachindex(u)
-        if abs(u[i]+1e10) <= 10^(-1)
-            push!(indexes,i)
-        end
-    end
-
-    ζ_L,ζ_R,Q_B,M,Af_L,Af_R,Lfilm_start,Lfilm_end = u_to_ζMAL(u[1:indexes[1]-1])
-
-    if sys0.tube.closedornot == true 
-        tube_volume = _tube_volume(sys0.tube)
+function _update_mechanical_state!(u, sys)
+    ζ_L, ζ_R, Q_B, M, Af_L, Af_R, Lfilm_start, Lfilm_end = u_to_ζMAL(u)
+    if sys.tube.closedornot
+        tube_volume = _tube_volume(sys.tube)
         ζ_L .= mod.(ζ_L, tube_volume)
         ζ_R .= mod.(ζ_R, tube_volume)
     end
-    for i = 1:length(indexes)-1
-    push!(θliquidrec, u[indexes[i]+1:indexes[i+1]-1])
+
+    sys.liquid.ζ_L = ζ_L
+    sys.liquid.ζ_R = ζ_R
+    sys.liquid.Q_B = Q_B
+    sys.vapor.Af_L = Af_L
+    sys.vapor.Af_R = Af_R
+    sys.vapor.Lfilm_start = Lfilm_start
+    sys.vapor.Lfilm_end = Lfilm_end
+    return M
+end
+
+function _update_liquid_temperatures!(u, indexes, sys)
+    θliquidrec = Vector{Float64}[]
+    for i in 1:length(indexes)-1
+        push!(θliquidrec, u[indexes[i]+1:indexes[i+1]-1])
     end
     push!(θliquidrec, u[indexes[end]+1:end])
 
-    ξ_L = map_ζ_to_ξ(sys0.tube, ζ_L)
-    ξ_R = map_ζ_to_ξ(sys0.tube, ζ_R)
+    ξ_L = map_ζ_to_ξ(sys.tube, sys.liquid.ζ_L)
+    ξ_R = map_ζ_to_ξ(sys.tube, sys.liquid.ζ_R)
     Xp = collect(zip(ξ_L, ξ_R))
-
-    sysnew = sys0
-
-    sysnew.liquid.ζ_L = ζ_L
-    sysnew.liquid.ζ_R = ζ_R
-    sysnew.liquid.Q_B = Q_B
-    sysnew.liquid.θarrays = θliquidrec
-    sysnew.liquid.ξarrays = updateXarrays(Xp,sysnew.liquid.θarrays,sysnew.tube.L)
-
-    sysnew.vapor.Af_L = Af_L
-    sysnew.vapor.Af_R = Af_R
-    sysnew.vapor.Lfilm_start = Lfilm_start
-    sysnew.vapor.Lfilm_end = Lfilm_end
-
-    volume_vapor = get_vapor_volume(sysnew)
-    ρ = M ./ volume_vapor
-    @unpack DtoP = sysnew.propconvert
-    sysnew.vapor.P = DtoP.(ρ)
-
-    sysnew.mapping = refresh_interpolations(sysnew)
-
-    return sysnew
+    sys.liquid.θarrays = θliquidrec
+    sys.liquid.ξarrays = updateXarrays(Xp, θliquidrec, _tube_length(sys.tube))
 end
 
+"""Update the current system and its interpolations while preserving wall temperatures."""
+function getcurrentsys_nowall!(u, sys)
+    indexes = findall(x -> abs(x + 1e10) <= 0.1, u)
+    M = _update_mechanical_state!(view(u, 1:first(indexes)-1), sys)
+    _update_liquid_temperatures!(u, indexes, sys)
+
+    ρ = M ./ get_vapor_volume(sys)
+    sys.vapor.P = sys.propconvert.DtoP.(ρ)
+    sys.mapping = refresh_interpolations(sys)
+    return sys
+end

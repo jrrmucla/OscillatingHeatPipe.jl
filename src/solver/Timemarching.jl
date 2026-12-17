@@ -1,6 +1,6 @@
 import ConstrainedSystems: init, solve
 
-export ODE_innertube,ODE_steadyfilm,timemarching!
+export ODE_adiabatic,ODE_innertube,ODE_steadyfilm,timemarching!
 
 """
     ODE_innertube(u,p,t) -> dudt::Vector{Float64}
@@ -108,4 +108,17 @@ function exchangepinfo!(integrator_tube::ODEIntegrator,integrator_plate::ODEInte
     integrator_plate.p.phys_params["ohp_flux"] = -qtmp # q' source per length
     
     integrator_tube,integrator_plate
+end
+
+"""
+    ODE_adiabatic(u, sys::VariablePhpSystem, t)
+
+Integrate the closed-loop mechanical and film state with no phase change.
+Vapor mass and the prescribed pressure remain fixed. No thermal state is required.
+"""
+function ODE_adiabatic(u, sys::VariablePhpSystem, t)
+    length(u) == 8 * length(sys.liquid.Q_B) ||
+        throw(ArgumentError("Expected eight dynamics blocks for a closed tube"))
+    _update_mechanical_state!(u, sys)
+    return dynamicsmodel(u, sys)
 end
