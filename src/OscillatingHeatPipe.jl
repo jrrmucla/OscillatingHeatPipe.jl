@@ -44,6 +44,7 @@ include("solver/callback/boiling.jl")
 include("solver/callback/vapormerging.jl")
 include("solver/callback/liquidmerging.jl")
 include("solver/callback/fixdx.jl")
+include("solver/callback/despanning.jl")
 include("solver/callback/slugbc.jl")
 
 expfileDict = Dict([

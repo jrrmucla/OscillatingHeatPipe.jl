@@ -59,6 +59,7 @@ if GROUP == "All" || GROUP == "Auxiliary"
     include("system_fixture.jl")
     include("fixtures.jl")
     include("dynamics_parity.jl")
+    include("despanning.jl")
     include("thermomodel.jl")
     include("correlations.jl")
     include("integrator.jl")

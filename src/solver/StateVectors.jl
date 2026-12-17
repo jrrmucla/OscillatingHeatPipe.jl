@@ -34,6 +34,15 @@ Return the eight blocks `(ζ_L, ζ_R, Q_B, M, Af_L, Af_R, Lfilm_start, Lfilm_end
 Closed tubes have equal liquid/vapor counts; open tubes have one extra liquid slug.
 """
 function u_to_ζMAL(u::AbstractVector)
+    return map(copy, _ζMAL_views(u))
+end
+
+"""
+    _ζMAL_views(u)
+
+Return an editable version of the ζMAL state vector
+"""
+@views function _ζMAL_views(u::AbstractVector)
     # closed case: length = 8nL
     # open case: length = 8nL-5
     nV = div(length(u),8)

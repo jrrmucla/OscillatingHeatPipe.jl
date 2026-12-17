@@ -80,11 +80,6 @@ function dynamicsmodel(u::Array{Float64,1}, php_sys::VariablePhpSystem)
 
     contraction_term = ρₗ .* Q_B .* (Q_right_interface ./ Ac_right_interface .- Q_left_interface ./ Ac_left_interface)
 
-    println(F_gravity)
-    println(F_fluid_surfaces)
-    println(F_solid_surfaces)
-    println(contraction_term)
-
     du[2n_liquid_slugs+1: 3n_liquid_slugs] = (F_gravity .+ F_fluid_surfaces .+ F_solid_surfaces .- contraction_term) ./ (ρₗ .* liquid_lengths)
 
     return du
@@ -212,12 +207,6 @@ function _nonuniform_force_piecewise_segment(tube::RectangularTube, sys::Variabl
     # in the case of a uniform square channel, we expect
     # the shear forces to equal one another, and the normal force to be zero
     # this is indeed what we see
-    print("Constant-Surface Shear Force: ")
-    println(CS_shear_force)
-    print("Variable-Surface Shear Force: ")
-    println(VS_shear_force)
-    print("Variable-Surface Pressure Force: ")
-    println(normal_force)
 
     return CS_shear_force +
            VS_shear_force +

@@ -121,13 +121,7 @@ function _closed_tube_dynamics(du, liquid_velocity, sys, numofliquidslug, Adepos
 
     @unpack μₗ,ρₗ = sys.liquid
     solid_surface_forces = sys.tube.Pc .* liquid_length .* τ_churchill(liquid_velocity, sys.tube.Dh, μₗ, ρₗ)
-    print("Shear Force (Uniform): ")
-    println(solid_surface_forces)
     fluid_surface_forces = Ac .* (P .- circshift(P,-1))
-    print("Fluid Forces (Uniform): ")
-    println(fluid_surface_forces)
-    print("Gravity Forces (Uniform): ")
-    println(gravity_forces)
 
     # dQ/dt
     # obtained by solving ξ-mom
